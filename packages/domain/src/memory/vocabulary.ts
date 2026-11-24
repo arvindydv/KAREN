@@ -25,6 +25,9 @@ export const MEMORY_SUGGESTION_REASONS = [
   'conflict',
   'ask_before_saving',
   'restore_conflict',
+  // mp-3 (T-13): held by the confirmation net — may be personal or sensitive; saved only if the
+  // user confirms (and confirming re-runs the rejection checks).
+  'confirm_sensitive',
 ] as const;
 
 /** Why an item was retrieved (arch §4.3 `access_events.reason`, §6.4). */

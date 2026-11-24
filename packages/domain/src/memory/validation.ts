@@ -11,6 +11,7 @@ import {
 } from './charset.js';
 import type { SensitiveCategory } from './lexicons.js';
 import { declaresOwnGender, infersOrientation } from './inference.js';
+import type { MemoryNetSignal } from './risk-net.js';
 import { normaliseWhitespace } from './normalise.js';
 import {
   decideTier1,
@@ -88,8 +89,10 @@ export type CandidateDecision =
       /** context/event carry an expiry (V9). */
       expires: boolean;
       validUntil: string | null;
-      /** Why not tier 1 (absent when tier 1). */
-      tier2Reason?: Tier1Failure | 'label_coerced';
+      /** Why not tier 1 (absent when tier 1). `confirm_sensitive` is set by the confirmation net. */
+      tier2Reason?: Tier1Failure | 'label_coerced' | 'confirm_sensitive';
+      /** Signals that held a would-be tier-1 candidate for confirmation (content-free). */
+      riskClasses?: readonly MemoryNetSignal[];
     };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;

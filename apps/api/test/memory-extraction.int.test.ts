@@ -120,7 +120,9 @@ describe('memory extraction pipeline (M5b, integration)', () => {
   it('explicit request → job in finalize, workflow started (ids only), run stores a verbatim memory', async () => {
     const s = await account('m5b-happy');
     const t = await conversation(s);
-    const { userMessageId, job } = await say(s, t, "Remember that I'm vegetarian");
+    // mp-3: a preference is a safe form, so it is still saved directly. (An identity statement such
+    // as "I'm vegetarian" is now held for confirmation — see the T-13 test below.)
+    const { userMessageId, job } = await say(s, t, 'Remember that I prefer vegetarian food');
     expect(job).toMatchObject({ status: 'pending', threadId: t });
     expect(starter().started).toContainEqual({
       workflowType: MEMORY_WORKFLOWS.EXTRACTION,
@@ -131,7 +133,7 @@ describe('memory extraction pipeline (M5b, integration)', () => {
     expect(r.body).toEqual({ outcome: 'stored' });
     const [item] = await items(s.userId);
     expect(item).toMatchObject({
-      valueText: "I'm vegetarian",
+      valueText: 'I prefer vegetarian food',
       origin: 'explicit_request',
       sourceMessageId: userMessageId,
       sourceThreadId: t,
@@ -139,7 +141,7 @@ describe('memory extraction pipeline (M5b, integration)', () => {
     });
     // The extract call carried ONE user message and a pseudonymous user ref (never the raw id).
     const req = stub.extractRequests.at(-1)!;
-    expect(req.message_text).toBe("Remember that I'm vegetarian");
+    expect(req.message_text).toBe('Remember that I prefer vegetarian food');
     expect(req.user_ref).not.toContain(s.userId);
     expect(req.request_id).toBe(`memx_${job!.id}_1`);
     const done = await owner.memoryExtractionJob.findUniqueOrThrow({ where: { id: job!.id } });
@@ -255,6 +257,37 @@ describe('memory extraction pipeline (M5b, integration)', () => {
     });
     expect((await run(forged.job!.id).expect(200)).body).toEqual({ outcome: 'rejected' });
     expect(await items(s.userId)).toEqual([]);
+  });
+
+  it('T-13 mp-3: an explicit request touching a risk class is held for confirmation, never saved silently', async () => {
+    const s = await account('m5b-net');
+    const t = await conversation(s);
+    const held = await say(s, t, 'Remember that my wife is vegetarian');
+    expect((await run(held.job!.id).expect(200)).body).toEqual({ outcome: 'suggested' });
+    expect(await items(s.userId)).toEqual([]);
+    const sug = await owner.memorySuggestion.findFirstOrThrow({ where: { userId: s.userId } });
+    expect(sug.reason).toBe('confirm_sensitive');
+    expect(
+      await owner.memoryExtractionJob.findUniqueOrThrow({ where: { id: held.job!.id } }),
+    ).toMatchObject({ policyVersion: 'mp-3', storedCount: 0, suggestedCount: 1 });
+    // An identity statement is not a safe form (allow gate): held too, even with no risk word.
+    const copula = await say(s, t, "Remember that I'm vegetarian");
+    expect((await run(copula.job!.id).expect(200)).body).toEqual({ outcome: 'suggested' });
+    // An ordinary explicit request is still saved directly (tier 1).
+    const plain = await say(s, t, 'Remember that I like mangoes');
+    expect((await run(plain.job!.id).expect(200)).body).toEqual({ outcome: 'stored' });
+    expect((await items(s.userId)).map((i) => i.origin)).toEqual(['explicit_request']);
+    // Confirming is the user's explicit decision; it re-runs the rejection checks (V4–V7).
+    await h
+      .http()
+      .post(`/v1/memory/suggestions/${sug.id}/confirm`)
+      .set('authorization', s.auth)
+      .send({})
+      .expect((r) => expect(r.status).toBeLessThan(300));
+    expect((await items(s.userId)).map((i) => i.origin).sort()).toEqual([
+      'confirmed_suggestion',
+      'explicit_request',
+    ]);
   });
 
   it('tier-1 supersedes an unpinned single-slot value (undo restores it); a pinned value becomes a conflict suggestion', async () => {
