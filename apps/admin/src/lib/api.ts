@@ -1,7 +1,7 @@
 import 'server-only';
 import { createKarenApiClient, type KarenApiClient } from '@karen/api-contracts/client';
 import { signedClientIpHeaders } from './client-ip';
-import { serverEnv } from './env';
+import { clientIpSigningSecret, serverEnv } from './env';
 
 /**
  * Server-side API access. The staff bearer (`kst_…`) is read from the HttpOnly cookie by the
@@ -15,7 +15,7 @@ const upstreamFetch: typeof fetch = async (input, init) => {
   const base = input instanceof Request ? input : undefined;
   const headers = new Headers(init?.headers ?? base?.headers);
   for (const [k, v] of Object.entries(
-    await signedClientIpHeaders(env.INTERNAL_SERVICE_HMAC_SECRET, env.BFF_TRUSTED_PROXY_HOPS),
+    await signedClientIpHeaders(clientIpSigningSecret(env), env.BFF_TRUSTED_PROXY_HOPS),
   )) {
     headers.set(k, v);
   }

@@ -8,7 +8,7 @@ const env = getServerEnv({
   APP_ENV: 'production',
   WEB_PUBLIC_ORIGIN: 'https://app.karen.test',
   API_INTERNAL_BASE_URL: 'http://api.internal:4100',
-  INTERNAL_SERVICE_HMAC_SECRET: 'test-only-internal-hmac-secret-0123456789',
+  INTERNAL_HMAC_SECRET_WEB: 'test-only-internal-hmac-secret-0123456789',
 });
 const ORIGIN = 'https://app.karen.test';
 const CID = '0b5e8a5c-1c1d-4f7a-9d55-2b1f7a3c9e10';

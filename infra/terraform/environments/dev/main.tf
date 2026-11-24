@@ -47,7 +47,9 @@ locals {
   # ------------------------------------------------------------- secrets --
   # Containers only; values are set out-of-band (see docs/runbooks).
   secret_definitions = {
-    "shared/INTERNAL_SERVICE_HMAC_SECRET" = { description = "HMAC key for signed service-to-service requests" }
+    # LEGACY shared internal key (ADR-0007). Kept only for the per-caller migration (ADR-0038);
+    # remove with INTERNAL_HMAC_ALLOW_LEGACY_SHARED once every caller signs with its own key.
+    "shared/INTERNAL_SERVICE_HMAC_SECRET" = { description = "LEGACY shared HMAC key for service-to-service requests (migration only)" }
     "shared/LOG_PSEUDONYMIZATION_KEY"     = { description = "Key for pseudonymising identifiers in logs" }
     "shared/SENTRY_DSN"                   = { description = "Sentry DSN for backend services" }
     "shared/TEMPORAL_ADDRESS"             = { description = "Temporal Cloud gRPC endpoint (host:port)" }
@@ -55,9 +57,15 @@ locals {
     "shared/TEMPORAL_API_KEY"             = { description = "Temporal Cloud API key" }
     "shared/LIVEKIT_API_KEY"              = { description = "LiveKit Cloud API key" }
     "shared/LIVEKIT_API_SECRET"           = { description = "LiveKit Cloud API secret" }
-    "ai-service/OPENROUTER_API_KEY"       = { description = "OpenRouter API key - ai-service ONLY, never in clients" }
-    "ai-service/LANGFUSE_PUBLIC_KEY"      = { description = "Langfuse public key" }
-    "ai-service/LANGFUSE_SECRET_KEY"      = { description = "Langfuse secret key" }
+    # Per-caller internal signing keys (ADR-0038), owned by the CALLER; each verifier is given only
+    # the keys of the callers it accepts. Every value distinct, >= 32 random chars.
+    "api/INTERNAL_HMAC_SECRET_API"                         = { description = "api -> ai-service signing key (ADR-0038)" }
+    "temporal-worker/INTERNAL_HMAC_SECRET_TEMPORAL_WORKER" = { description = "temporal-worker -> api signing key (ADR-0038)" }
+    "web/INTERNAL_HMAC_SECRET_WEB"                         = { description = "web BFF client-IP signing key (ADR-0038)" }
+    "admin/INTERNAL_HMAC_SECRET_ADMIN"                     = { description = "admin BFF client-IP signing key (ADR-0038)" }
+    "ai-service/OPENROUTER_API_KEY"                        = { description = "OpenRouter API key - ai-service ONLY, never in clients" }
+    "ai-service/LANGFUSE_PUBLIC_KEY"                       = { description = "Langfuse public key" }
+    "ai-service/LANGFUSE_SECRET_KEY"                       = { description = "Langfuse secret key" }
     "provider-worker/PROVIDER_WEBHOOK_SECRETS" = {
       description = "JSON map of provider -> webhook signing secret"
     }
@@ -92,32 +100,41 @@ locals {
     LIVEKIT_API_SECRET = local.s["shared/LIVEKIT_API_SECRET"]
   }
   redis_secret = { REDIS_AUTH_TOKEN = module.redis.auth_token_secret_arn }
+  internal_hmac = {
+    api             = { INTERNAL_HMAC_SECRET_API = local.s["api/INTERNAL_HMAC_SECRET_API"] }
+    temporal_worker = { INTERNAL_HMAC_SECRET_TEMPORAL_WORKER = local.s["temporal-worker/INTERNAL_HMAC_SECRET_TEMPORAL_WORKER"] }
+    web             = { INTERNAL_HMAC_SECRET_WEB = local.s["web/INTERNAL_HMAC_SECRET_WEB"] }
+    admin           = { INTERNAL_HMAC_SECRET_ADMIN = local.s["admin/INTERNAL_HMAC_SECRET_ADMIN"] }
+  }
 
   service_secrets = {
-    api = merge(local.common_secrets, local.temporal_secrets, local.livekit_secrets, local.redis_secret, {
-      DATABASE_URL              = local.s["api/DATABASE_URL"]
-      ACCESS_TOKEN_SIGNING_KEYS = local.s["api/ACCESS_TOKEN_SIGNING_KEYS"]
-      PASSWORD_PEPPERS          = local.s["api/PASSWORD_PEPPERS"]
-      OTP_HMAC_KEY              = local.s["api/OTP_HMAC_KEY"]
-      BREVO_SMTP_LOGIN          = local.s["api/BREVO_SMTP_LOGIN"]
-      BREVO_SMTP_KEY            = local.s["api/BREVO_SMTP_KEY"]
-      CONSENT_RECEIPT_KEY       = local.s["api/CONSENT_RECEIPT_KEY"]
-      STAFF_DATABASE_URL        = local.s["api/STAFF_DATABASE_URL"]
+    # api: signs as karen-api; verifies the worker (internal routes) and both BFFs (client IP).
+    api = merge(local.common_secrets, local.temporal_secrets, local.livekit_secrets, local.redis_secret,
+      local.internal_hmac.api, local.internal_hmac.temporal_worker, local.internal_hmac.web, local.internal_hmac.admin, {
+        DATABASE_URL              = local.s["api/DATABASE_URL"]
+        ACCESS_TOKEN_SIGNING_KEYS = local.s["api/ACCESS_TOKEN_SIGNING_KEYS"]
+        PASSWORD_PEPPERS          = local.s["api/PASSWORD_PEPPERS"]
+        OTP_HMAC_KEY              = local.s["api/OTP_HMAC_KEY"]
+        BREVO_SMTP_LOGIN          = local.s["api/BREVO_SMTP_LOGIN"]
+        BREVO_SMTP_KEY            = local.s["api/BREVO_SMTP_KEY"]
+        CONSENT_RECEIPT_KEY       = local.s["api/CONSENT_RECEIPT_KEY"]
+        STAFF_DATABASE_URL        = local.s["api/STAFF_DATABASE_URL"]
     })
-    "ai-service" = merge(local.common_secrets, local.redis_secret, {
+    "ai-service" = merge(local.common_secrets, local.redis_secret, local.internal_hmac.api, {
       OPENROUTER_API_KEY  = local.s["ai-service/OPENROUTER_API_KEY"]
       LANGFUSE_PUBLIC_KEY = local.s["ai-service/LANGFUSE_PUBLIC_KEY"]
       LANGFUSE_SECRET_KEY = local.s["ai-service/LANGFUSE_SECRET_KEY"]
     })
-    "temporal-worker" = merge(local.common_secrets, local.temporal_secrets, local.redis_secret, {
+    "temporal-worker" = merge(local.common_secrets, local.temporal_secrets, local.redis_secret, local.internal_hmac.temporal_worker, {
     })
     "provider-worker" = merge(local.common_secrets, local.temporal_secrets, local.redis_secret, {
       PROVIDER_WEBHOOK_SECRETS = local.s["provider-worker/PROVIDER_WEBHOOK_SECRETS"]
     })
     "voice-agent" = merge(local.common_secrets, local.livekit_secrets)
     # BFFs sign the end-user IP they forward to the API (per-IP limits per user, not per BFF).
-    web   = { SENTRY_DSN = local.s["shared/SENTRY_DSN"], INTERNAL_SERVICE_HMAC_SECRET = local.s["shared/INTERNAL_SERVICE_HMAC_SECRET"] }
-    admin = { SENTRY_DSN = local.s["shared/SENTRY_DSN"], INTERNAL_SERVICE_HMAC_SECRET = local.s["shared/INTERNAL_SERVICE_HMAC_SECRET"] }
+    # The legacy shared key stays injected only during the migration (ADR-0038, step 4 removes it).
+    web   = merge({ SENTRY_DSN = local.s["shared/SENTRY_DSN"], INTERNAL_SERVICE_HMAC_SECRET = local.s["shared/INTERNAL_SERVICE_HMAC_SECRET"] }, local.internal_hmac.web)
+    admin = merge({ SENTRY_DSN = local.s["shared/SENTRY_DSN"], INTERNAL_SERVICE_HMAC_SECRET = local.s["shared/INTERNAL_SERVICE_HMAC_SECRET"] }, local.internal_hmac.admin)
   }
 
   # ---------------------------------------------------- plain environment --
@@ -134,6 +151,9 @@ locals {
       APP_ENV    = var.environment
       LOG_LEVEL  = var.app_log_level
       AWS_REGION = var.aws_region
+      # ADR-0038 migration window: services also accept/sign with the legacy shared key and log a
+      # boot warning. Set var.internal_hmac_allow_legacy_shared = false to finish the migration.
+      INTERNAL_HMAC_ALLOW_LEGACY_SHARED = tostring(var.internal_hmac_allow_legacy_shared)
     },
     var.otel_exporter_otlp_endpoint == null ? {} : { OTEL_EXPORTER_OTLP_ENDPOINT = var.otel_exporter_otlp_endpoint },
   )

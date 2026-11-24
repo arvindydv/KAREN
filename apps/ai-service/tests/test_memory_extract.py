@@ -117,9 +117,7 @@ async def test_unsigned_and_invalid_requests_are_refused_without_echo(
     app: FastAPI, client_for: ClientFor, make_settings: SettingsFactory
 ) -> None:
     secured = deployed_app(
-        make_settings(
-            app_env="dev", internal_service_hmac_secret=TEST_HMAC_SECRET, redis_url=UNUSED_REDIS_URL
-        )
+        make_settings(app_env="dev", internal_hmac_secret_api=TEST_HMAC_SECRET, redis_url=UNUSED_REDIS_URL)
     )
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=secured), base_url="http://t") as raw:
         assert (await raw.post(EXTRACT, json=body("remember I like tea"))).status_code == 401

@@ -402,3 +402,9 @@ variable "identity" {
     error_message = "identity.password_pepper_current_id must match [a-z0-9-]{1,32}."
   }
 }
+
+variable "internal_hmac_allow_legacy_shared" {
+  description = "ADR-0038 migration window: when true, services still accept/sign with the legacy shared INTERNAL_SERVICE_HMAC_SECRET (and log a warning). Set false only after every caller runs with its own INTERNAL_HMAC_SECRET_<CALLER> (docs/security/internal-service-auth.md)."
+  type        = bool
+  default     = true
+}

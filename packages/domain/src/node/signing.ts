@@ -51,3 +51,24 @@ export function verifyTimestamped(opts: {
     ? { ok: true, timestamp }
     : { ok: false, reason: 'SIGNATURE_MISMATCH' };
 }
+
+/**
+ * `verifyTimestamped` against several accepted keys (per-caller current/previous, ADR-0038).
+ * Every key is tried (no early exit) so timing does not reveal which one matched. No keys ⇒
+ * SIGNATURE_MISMATCH (deny by default).
+ */
+export function verifyTimestampedWithAnyKey(opts: {
+  secrets: readonly string[];
+  payload: string;
+  header: string | undefined;
+  nowUnixSeconds: number;
+  toleranceSeconds: number;
+}): { ok: true; timestamp: number } | { ok: false; reason: SignatureFailure } {
+  const { secrets, ...rest } = opts;
+  const results = secrets.map((secret) => verifyTimestamped({ ...rest, secret }));
+  const match = results.find((r) => r.ok);
+  if (match) return match;
+  // No keys: still report MALFORMED/stale precisely, but never accept (an empty key is not a key).
+  const first = results[0] ?? verifyTimestamped({ ...rest, secret: '' });
+  return first.ok ? { ok: false, reason: 'SIGNATURE_MISMATCH' } : first;
+}

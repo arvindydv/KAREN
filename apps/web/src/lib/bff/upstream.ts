@@ -3,7 +3,7 @@
  * client components). The session token travels ONLY here, as `Authorization: Bearer`.
  */
 import { bffError } from '../errors';
-import { getServerEnv, type ServerEnv } from '../env';
+import { clientIpSigningSecret, getServerEnv, type ServerEnv } from '../env';
 import { signedClientIpHeaders } from './client-ip';
 import { bffLog, errorName } from './log';
 
@@ -38,7 +38,7 @@ export async function callApi(req: UpstreamRequest, deps: UpstreamDeps = {}): Pr
   headers.set('x-request-id', crypto.randomUUID());
   if (req.token) headers.set('authorization', `Bearer ${req.token}`);
   for (const [k, v] of Object.entries(
-    await signedClientIpHeaders(env.INTERNAL_SERVICE_HMAC_SECRET, env.BFF_TRUSTED_PROXY_HOPS),
+    await signedClientIpHeaders(clientIpSigningSecret(env), env.BFF_TRUSTED_PROXY_HOPS),
   )) {
     headers.set(k, v);
   }

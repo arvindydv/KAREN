@@ -9,7 +9,7 @@
  * Errors before the stream starts (401/404/…) pass through as the API's JSON envelope.
  */
 import { bffError } from '../errors';
-import { getServerEnv, type ServerEnv } from '../env';
+import { clientIpSigningSecret, getServerEnv, type ServerEnv } from '../env';
 import { STREAM_PATH } from './allowlist';
 import { signedClientIpHeaders } from './client-ip';
 import { clearCookie, cookieModeFor, parseCookieHeader, readCookie } from './cookies';
@@ -66,7 +66,7 @@ async function proxyEventStream(
   const lastEventId = request.headers.get('last-event-id');
   if (lastEventId && RESUME.test(lastEventId)) headers.set('last-event-id', lastEventId);
   for (const [k, v] of Object.entries(
-    await signedClientIpHeaders(env.INTERNAL_SERVICE_HMAC_SECRET, env.BFF_TRUSTED_PROXY_HOPS),
+    await signedClientIpHeaders(clientIpSigningSecret(env), env.BFF_TRUSTED_PROXY_HOPS),
   )) {
     headers.set(k, v);
   }

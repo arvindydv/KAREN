@@ -1,4 +1,12 @@
+import {
+  INTERNAL_CALLERS,
+  internalAuthConfigFrom,
+  internalAuthConfigIssues,
+  internalAuthWarnings,
+  signingSecret,
+} from '@karen/domain';
 import { z } from 'zod';
+import { bffLog } from './bff/log';
 
 /**
  * Public (browser-visible) configuration. EVERYTHING here ships to the client — never put
@@ -31,12 +39,21 @@ const serverSchema = z.object({
   APP_ENV: z.enum(['local', 'test', 'dev', 'staging', 'production']).default('local'),
   WEB_PUBLIC_ORIGIN: z.url().optional(),
   KAREN_DEPLOYED_ARTIFACT: z.enum(['true', 'false']).optional(),
-  /** Signs the end-user IP forwarded to the API (per-IP limits). Required when deployed. */
+  /**
+   * This BFF's OWN key for signing the end-user IP forwarded to the API (per-IP limits; ADR-0038).
+   * Required when deployed. The API accepts it ONLY for the forwarded IP — never for internal
+   * worker routes.
+   */
+  INTERNAL_HMAC_SECRET_WEB: z.string().min(32).optional(),
+  /** LEGACY shared key: used only in local/test or with INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true. */
   INTERNAL_SERVICE_HMAC_SECRET: z.string().min(32).optional(),
+  INTERNAL_HMAC_ALLOW_LEGACY_SHARED: z.enum(['true', 'false']).optional(),
   /** Proxies in front of this app that append X-Forwarded-For (ALB = 1; Cloudflare+ALB = 2). */
   BFF_TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
 });
 export type ServerEnv = z.infer<typeof serverSchema>;
+
+let legacyWarningLogged = false;
 
 export function getServerEnv(source: Record<string, string | undefined> = process.env): ServerEnv {
   const env = serverSchema.parse({
@@ -44,12 +61,20 @@ export function getServerEnv(source: Record<string, string | undefined> = proces
     APP_ENV: source.APP_ENV || undefined,
     WEB_PUBLIC_ORIGIN: source.WEB_PUBLIC_ORIGIN || undefined,
     KAREN_DEPLOYED_ARTIFACT: source.KAREN_DEPLOYED_ARTIFACT || undefined,
+    INTERNAL_HMAC_SECRET_WEB: source.INTERNAL_HMAC_SECRET_WEB || undefined,
     INTERNAL_SERVICE_HMAC_SECRET: source.INTERNAL_SERVICE_HMAC_SECRET || undefined,
+    INTERNAL_HMAC_ALLOW_LEGACY_SHARED: source.INTERNAL_HMAC_ALLOW_LEGACY_SHARED || undefined,
     BFF_TRUSTED_PROXY_HOPS: source.BFF_TRUSTED_PROXY_HOPS || undefined,
   });
   // Deployed: without the signing secret every user shares one rate-limit bucket at the API.
-  if (env.APP_ENV !== 'local' && env.APP_ENV !== 'test' && !env.INTERNAL_SERVICE_HMAC_SECRET) {
-    throw new Error('INTERNAL_SERVICE_HMAC_SECRET is required outside local/test');
+  const internalAuth = internalAuthConfigFrom(env);
+  const issues = internalAuthConfigIssues(internalAuth, [INTERNAL_CALLERS.web]);
+  if (issues.length > 0) throw new Error(issues.join('; '));
+  if (!legacyWarningLogged) {
+    legacyWarningLogged = true;
+    for (const warning of internalAuthWarnings(internalAuth)) {
+      bffLog('warn', 'internal_auth_legacy_shared', { message: warning });
+    }
   }
   // A deployed image must say where it runs: never silently fall back to `local` (ADR-0013).
   if (env.KAREN_DEPLOYED_ARTIFACT === 'true' && !source.APP_ENV) {
@@ -60,3 +85,7 @@ export function getServerEnv(source: Record<string, string | undefined> = proces
 
 export const isLocalEnv = (env: ServerEnv): boolean =>
   env.APP_ENV === 'local' || env.APP_ENV === 'test';
+
+/** The key this BFF signs the forwarded client IP with (own key; legacy only as permitted). */
+export const clientIpSigningSecret = (env: ServerEnv): string | undefined =>
+  signingSecret(internalAuthConfigFrom(env), INTERNAL_CALLERS.web);

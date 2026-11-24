@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
+from typing import Final
 
 from fastapi import Request
 
@@ -26,6 +27,8 @@ _logger = logging.getLogger(__name__)
 
 # Safe methods may legitimately repeat an identical signed request within one second.
 _REPLAY_PROTECTED_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# Per-route caller allow-list (ADR-0038): every /internal/* route here is API-only.
+ALLOWED_INTERNAL_CALLERS: Final = frozenset({"karen-api"})
 
 
 @dataclass(frozen=True)
@@ -52,19 +55,22 @@ def _path_with_query(request: Request) -> str:
 async def require_internal_signature(request: Request) -> None:
     """Guard for every ``/internal/*`` route.
 
-    Disabled only when no secret is configured AND APP_ENV is local/test (settings enforce the
-    secret in dev/staging/production).
+    The caller (``x-karen-caller``) must be on the allow-list (API only, ADR-0038) and the signature
+    must verify with THAT caller's key. Disabled only when no secret is configured at all AND
+    APP_ENV is local/test (settings enforce the keys in dev/staging/production).
     """
     container = get_container(request)
     settings = container.settings
-    secret = settings.internal_service_hmac_secret
-    if secret is None and not settings.signature_required:
+    if not settings.signature_required:
         return
     try:
-        if secret is None:  # pragma: no cover - prevented by settings validation
-            raise SignatureError("signature secret not configured")
         caller = validate_caller(request.headers.get(INTERNAL_CALLER_HEADER))
-        current, *previous = settings.internal_hmac_secrets
+        if caller not in ALLOWED_INTERNAL_CALLERS:
+            raise SignatureError("caller not allowed")
+        keys = settings.internal_hmac_keys_for(caller)
+        if not keys:
+            raise SignatureError("no key configured for caller")
+        current, *previous = keys
         signature = verify_signature(
             secret=current,
             previous_secrets=previous,

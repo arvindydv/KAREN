@@ -1,12 +1,12 @@
 import {
   baseServiceEnv,
   internalAuthEnv,
-  isDeployedEnv,
   loadEnv,
   observabilityEnv,
   port,
   temporalEnv,
 } from '@karen/config';
+import { INTERNAL_CALLERS, internalAuthConfigFrom, internalAuthConfigIssues } from '@karen/domain';
 import { z } from 'zod';
 
 export const loadWorkerEnv = (source: Record<string, string | undefined> = process.env) =>
@@ -29,10 +29,13 @@ export const loadWorkerEnv = (source: Record<string, string | undefined> = proce
           (env.APP_ENV === 'staging' || env.APP_ENV === 'production') && !env.TEMPORAL_TLS_ENABLED
             ? 'TEMPORAL_TLS_ENABLED must be true in staging/production (Temporal Cloud)'
             : undefined,
-        (env) =>
-          isDeployedEnv(env.APP_ENV) && (env.INTERNAL_SERVICE_HMAC_SECRET?.length ?? 0) < 32
-            ? 'INTERNAL_SERVICE_HMAC_SECRET: required (>= 32 chars) when deployed'
-            : undefined,
+        // ADR-0038: the worker signs its API calls with its OWN key.
+        (env) => {
+          const issues = internalAuthConfigIssues(internalAuthConfigFrom(env), [
+            INTERNAL_CALLERS.temporalWorker,
+          ]);
+          return issues.length > 0 ? issues.join('; ') : undefined;
+        },
       ],
     },
   );

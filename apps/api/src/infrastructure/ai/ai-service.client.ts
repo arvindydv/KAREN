@@ -15,6 +15,7 @@ import {
   type MemoryExtractResponse,
   type StreamEvent,
 } from '@karen/ai-model-contracts';
+import { INTERNAL_CALLERS, internalAuthConfigFrom, signingSecret } from '@karen/domain';
 import { internalRequestSigningString, signTimestamped } from '@karen/domain/node';
 import { Inject, Injectable } from '@nestjs/common';
 import { API_ENV } from '../../config/config.module.js';
@@ -72,7 +73,8 @@ export class AiServiceClient {
     private readonly fetchImpl: typeof fetch = globalThis.fetch,
   ) {
     this.baseUrl = env.AI_SERVICE_URL.replace(/\/$/, '');
-    this.secret = env.INTERNAL_SERVICE_HMAC_SECRET;
+    // ADR-0038: the API signs as karen-api with its own key (legacy shared key only as permitted).
+    this.secret = signingSecret(internalAuthConfigFrom(env), INTERNAL_CALLERS.api);
   }
 
   /** Headers for a signed internal request (exported for tests and SSE callers). */

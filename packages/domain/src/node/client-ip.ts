@@ -1,5 +1,5 @@
 import { isIP } from 'node:net';
-import { signTimestamped, verifyTimestamped } from './signing.js';
+import { signTimestamped, verifyTimestampedWithAnyKey } from './signing.js';
 
 /**
  * Trusted client-IP forwarding from the web/admin BFFs to the API (Phase 01 M9).
@@ -7,7 +7,8 @@ import { signTimestamped, verifyTimestamped } from './signing.js';
  * Behind a BFF every browser request reaches the API from the BFF's address, so the API's
  * per-IP limiters would put every user in ONE bucket (one abuser could lock everyone out of
  * sign-in). The BFF therefore forwards the end-user IP it determined from its own trusted
- * proxies, HMAC-signed with INTERNAL_SERVICE_HMAC_SECRET and a timestamp. The API uses it ONLY
+ * proxies, HMAC-signed with its own per-caller secret (INTERNAL_HMAC_SECRET_WEB / _ADMIN, ADR-0038)
+ * and a timestamp. The API uses it ONLY
  * when the signature verifies within a short window; anything else falls back to the socket
  * address, so a forged header from the internet changes nothing.
  */
@@ -21,15 +22,16 @@ export function signClientIp(secret: string, ip: string, nowUnixSeconds: number)
 }
 
 export function verifyClientIp(opts: {
-  secret: string;
+  /** One key, or every accepted key (web + admin, current + previous). */
+  secret: string | readonly string[];
   ip: string | undefined;
   signature: string | undefined;
   nowUnixSeconds: number;
 }): string | null {
   const ip = opts.ip?.trim();
   if (!ip || isIP(ip) === 0 || !opts.signature) return null;
-  const result = verifyTimestamped({
-    secret: opts.secret,
+  const result = verifyTimestampedWithAnyKey({
+    secrets: typeof opts.secret === 'string' ? [opts.secret] : opts.secret,
     payload: `${PURPOSE}:${ip}`,
     header: opts.signature,
     nowUnixSeconds: opts.nowUnixSeconds,
