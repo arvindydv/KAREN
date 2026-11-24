@@ -70,7 +70,7 @@ No parameter can shorten the grace floor or retention (H5; constants changed onl
 
 If erasure or export fails with "no deletion request" / 404 on a non-superuser-owned database, the
 `20261124100000_new1_definer_lookups` migration is missing: run `prisma migrate deploy` then
-`roles.sql` (runbook `database-migrations.md` steps 8–9) and re-run the workflow step (the data-rights
+`grants.sql` as the migration role (runbook `database-migrations.md` steps 8–9) and re-run the workflow step (the data-rights
 workflows retry). Verify with `infra/database/verify/rds-verification.sql` (R-30…R-33).
 
 ## 7. Backup / point-in-time restore — re-applying deletions (OD-13) — DRAFT, NOT APPROVED

@@ -9,7 +9,7 @@ non-superuser owner, `integration-nonsuper-owner`).
 ## Contracts
 
 All four are `SECURITY DEFINER`, owned by the migration role, `search_path = pg_catalog, pg_temp`,
-`REVOKE ALL FROM PUBLIC`, `EXECUTE` to `karen_api_runtime` only (`infra/database/roles.sql`).
+`REVOKE ALL FROM PUBLIC`, `EXECUTE` to `karen_api_runtime` only (`infra/database/grants.sql`; also granted by migration `20261125100000` for rolling deploys).
 None takes a time, interval or grace argument: `now()` is the database clock and durations are
 the M2a constants (defined once): `memory.suspension_grace()` = 30 days, `memory.job_max_age()`
 = 24 hours, `memory.job_retention()` = 30 days — **provisional** (D12; legal review LEG-2/LEG-4),

@@ -1,7 +1,7 @@
 -- KAREN — RDS verification probe (Phase 03 + NEW-1). NON-PRODUCTION ONLY, synthetic data only.
 -- Procedure, expected results and the evidence form: docs/phase-03/PHASE_03_RDS_VERIFICATION.md.
 --
--- Run after `prisma migrate deploy` and `roles.sql`, against a NON-production database, with two
+-- Run after `roles.sql` (operator), `prisma migrate deploy` and `grants.sql` (migration role), against a NON-production database, with two
 -- connection strings: the dedicated MIGRATION role (not the RDS master user) and an API RUNTIME
 -- login (member of karen_api_runtime):
 --   psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -v migration_url="$MIGRATION_DATABASE_URL" \

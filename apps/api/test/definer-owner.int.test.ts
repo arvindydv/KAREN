@@ -238,16 +238,69 @@ describe('SECURITY DEFINER functions under the configured owner model (NEW-1)', 
   });
 
   describe('T-NEW1-04 conversation maintenance takes no caller clock (B5.6)', () => {
-    it('the old clock-taking signatures are gone and the runtime role cannot call them', async () => {
-      const rows = await fixtures.$queryRaw<{ f: string }[]>`
-        SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f
+    it('only the clock-free functions are definers; the old signatures are invoker wrappers (54-3)', async () => {
+      const rows = await fixtures.$queryRaw<{ f: string; definer: boolean }[]>`
+        SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f,
+               p.prosecdef AS definer
           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
          WHERE n.nspname = 'conversation' AND p.proname IN ('purge_expired', 'reap_stale_generations')
          ORDER BY 1`;
-      expect(rows.map((r) => r.f)).toEqual([
-        'purge_expired(p_event_retention interval)',
-        'reap_stale_generations()',
+      expect(rows).toEqual([
+        { f: 'purge_expired(p_event_retention interval)', definer: true },
+        {
+          f: 'purge_expired(p_now timestamp with time zone, p_event_retention interval)',
+          definer: false,
+        },
+        { f: 'reap_stale_generations()', definer: true },
+        { f: 'reap_stale_generations(p_now timestamp with time zone)', definer: false },
       ]);
+    });
+
+    it('the rolling-deploy wrappers ignore the caller clock (54-3, T-02)', async () => {
+      const u = await mkUser();
+      const thread = await fixtures.conversationThread.create({
+        data: { userId: u, title: 'new1-wrap', locale: 'en-IN', mode: 'standard' },
+      });
+      const done = await fixtures.conversationMessage.create({
+        data: {
+          userId: u,
+          threadId: thread.id,
+          seq: 1,
+          role: 'user',
+          status: 'completed',
+          content: 'x',
+          completedAt: new Date(Date.now() - 30 * 60_000),
+        },
+      });
+      await fixtures.$executeRaw`
+        INSERT INTO conversation.message_events (user_id, message_id, seq, type, payload)
+        VALUES (${u}::uuid, ${done.id}::uuid, 1, 'status', '{}'::jsonb)`;
+      const live = await fixtures.conversationMessage.create({
+        data: {
+          userId: u,
+          threadId: thread.id,
+          seq: 2,
+          role: 'assistant',
+          status: 'streaming',
+          content: 'partial',
+          replyToMessageId: done.id,
+          lastEventSeq: 0,
+          leaseExpiresAt: new Date(Date.now() + 60 * 60_000),
+        },
+      });
+      await fixtures.conversationThread.update({ where: { id: thread.id }, data: { nextSeq: 3 } });
+      const future = new Date(Date.now() + 30 * 86_400_000);
+      // A forged far-future clock with zero retention must neither purge recent events nor reap a
+      // generation whose lease is still valid.
+      await runtime.$queryRaw`SELECT * FROM conversation.purge_expired(${future}::timestamptz, '0 seconds'::interval)`;
+      await runtime.$queryRaw`SELECT * FROM conversation.reap_stale_generations(${future}::timestamptz)`;
+      const left = await fixtures.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM conversation.message_events WHERE message_id = ${done.id}::uuid`;
+      expect(Number(left[0]!.n)).toBe(1);
+      const still = await fixtures.conversationMessage.findUniqueOrThrow({
+        where: { id: live.id },
+      });
+      expect(still.status).toBe('streaming');
     });
 
     it('a zero/negative retention is clamped to one hour: recent stream events survive', async () => {
