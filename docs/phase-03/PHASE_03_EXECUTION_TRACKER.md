@@ -45,26 +45,26 @@ All three branches are based on the #62 tip `cf5f18c`. They are independent of e
 
 ## Task register
 
-| ID   | Pri | Task (scope)                                                                                                                                                                                | Owner                       | Depends on     | Branch    | Status |
-| ---- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------- | --------- | ------ |
-| T-01 | P0  | Migration ownership (54-2): every GRANT on migration-owned objects is applied by the migration role; `roles.sql` keeps only role DDL for the master                                         | Eng                         | —              | review    | DONE   |
-| T-02 | P0  | Rolling-deploy safety (54-3): old signatures of the two conversation functions keep working during the deploy, with no caller clock honoured; grants are present without a separate step    | Eng                         | T-01           | review    | DONE   |
-| T-03 | P1  | `erase_user` restores the caller's scope on success (54-4) + definer allow-list test covers every schema and asserts `proconfig`/`proacl` (54-5)                                            | Eng                         | —              | review    | DONE   |
-| T-04 | P0  | Consent revocation (OD-03 a+b): re-check moved out of the stream-write queue, post-revoke text discarded, DB-error path labelled and tested (57-1, 57-2, 57-3)                              | Eng                         | —              | review    | DONE   |
-| T-05 | P0  | Billing of revoked or cancelled replies: no charge for text discarded on revoke; Redis reservation settled on every path (60-1 residual)                                                    | Eng                         | T-04           | review    | DONE   |
-| T-06 | P1  | Memory deletion correctness: server `suspended` clear scope (61-3 proper fix, contract change); export excludes expired revisions (56-4)                                                    | Eng                         | —              | review    | TODO   |
-| T-07 | P0  | OD-06: scrub deleted memories from unexpired exports in the delete transaction (SR §3 option B)                                                                                             | Eng                         | T-06           | review    | TODO   |
-| T-08 | P0  | OD-13: append-only deletion ledger + post-restore replay job + local restore drill; S3 Object Lock bucket written in Terraform (not applied)                                                | Eng                         | T-07           | review    | TODO   |
-| T-09 | P1  | Per-service signing keys: Terraform per-caller secrets, consolidated review of `bc68ddf`                                                                                                    | Eng; Owner accepts ADR-0038 | —              | hmac      | TODO   |
-| T-10 | P1  | CloudWatch metric export: ADOT collector sidecar (`awsemf`) in Terraform; local check of the emitted EMF dimension sets                                                                     | Eng                         | —              | review    | TODO   |
-| T-11 | P1  | Memory alarm verification: an automated test that each alarm's dimensions equal an EMF label set the code emits; alarms enabled only together with T-10                                     | Eng                         | T-10           | review    | TODO   |
-| T-12 | P0  | RLS and account-erasure regression suite: catalog-driven test that every `user_id` table is FORCE-RLS, denies cross-user access, and is empty for the user after `erase_user`               | Eng                         | T-03           | review    | DONE   |
-| T-13 | P0  | Confirmation-based memory safety (NEW-B a): risky, uncertain or inferred self-facts never persist silently (tier 2); SECRET/minor/legal restrictions hard-reject regardless of confirmation | Eng                         | —              | sensitive | TODO   |
-| T-14 | P1  | v3 dataset: authoring kit, sealing procedure, harness support. **Authored and reviewed by independent native Hindi/Hinglish reviewers**, not by Eng                                         | NR; Eng (kit)               | T-13 (frozen)  | sensitive | TODO   |
-| T-15 | P1  | v3 evaluation: a single run against the frozen T-13 policy; result recorded whether PASS or FAIL                                                                                            | Eng                         | T-13, T-14, Q9 | sensitive | TODO   |
-| T-16 | P1  | Temporal production-like verification (SR §7) against the real local Temporal server                                                                                                        | Eng                         | T-04           | review    | TODO   |
-| T-17 | P1  | Runbook §4 consent SQL bumps `version` and writes a receipt (62-4)                                                                                                                          | Eng                         | —              | review    | TODO   |
-| T-18 | P1  | Consolidated final review of every change, then the closure package for the single formal closure review                                                                                    | Eng                         | all            | review    | TODO   |
+| ID   | Pri | Task (scope)                                                                                                                                                                                | Owner                       | Depends on     | Branch    | Status       |
+| ---- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------- | --------- | ------------ |
+| T-01 | P0  | Migration ownership (54-2): every GRANT on migration-owned objects is applied by the migration role; `roles.sql` keeps only role DDL for the master                                         | Eng                         | —              | review    | DONE         |
+| T-02 | P0  | Rolling-deploy safety (54-3): old signatures of the two conversation functions keep working during the deploy, with no caller clock honoured; grants are present without a separate step    | Eng                         | T-01           | review    | DONE         |
+| T-03 | P1  | `erase_user` restores the caller's scope on success (54-4) + definer allow-list test covers every schema and asserts `proconfig`/`proacl` (54-5)                                            | Eng                         | —              | review    | DONE         |
+| T-04 | P0  | Consent revocation (OD-03 a+b): re-check moved out of the stream-write queue, post-revoke text discarded, DB-error path labelled and tested (57-1, 57-2, 57-3)                              | Eng                         | —              | review    | DONE         |
+| T-05 | P0  | Billing of revoked or cancelled replies: no charge for text discarded on revoke; Redis reservation settled on every path (60-1 residual)                                                    | Eng                         | T-04           | review    | DONE         |
+| T-06 | P1  | Memory deletion correctness: server `suspended` clear scope (61-3 proper fix, contract change); export excludes expired revisions (56-4)                                                    | Eng                         | —              | review    | DONE         |
+| T-07 | P0  | OD-06: scrub deleted memories from unexpired exports in the delete transaction (SR §3 option B)                                                                                             | Eng                         | T-06           | review    | IN PROGRESS  |
+| T-08 | P0  | OD-13: append-only deletion ledger + post-restore replay job + local restore drill; S3 Object Lock bucket written in Terraform (not applied)                                                | Eng                         | T-07           | review    | TODO         |
+| T-09 | P1  | Per-service signing keys: Terraform per-caller secrets, consolidated review of `bc68ddf`                                                                                                    | Eng; Owner accepts ADR-0038 | —              | hmac      | DONE (eng)   |
+| T-10 | P1  | CloudWatch metric export: ADOT collector sidecar (`awsemf`) in Terraform; local check of the emitted EMF dimension sets                                                                     | Eng                         | —              | review    | IN PROGRESS  |
+| T-11 | P1  | Memory alarm verification: an automated test that each alarm's dimensions equal an EMF label set the code emits; alarms enabled only together with T-10                                     | Eng                         | T-10           | review    | TODO         |
+| T-12 | P0  | RLS and account-erasure regression suite: catalog-driven test that every `user_id` table is FORCE-RLS, denies cross-user access, and is empty for the user after `erase_user`               | Eng                         | T-03           | review    | DONE         |
+| T-13 | P0  | Confirmation-based memory safety (NEW-B a): risky, uncertain or inferred self-facts never persist silently (tier 2); SECRET/minor/legal restrictions hard-reject regardless of confirmation | Eng                         | —              | sensitive | DONE (eng)   |
+| T-14 | P1  | v3 dataset: authoring kit, sealing procedure, harness support. **Authored and reviewed by independent native Hindi/Hinglish reviewers**, not by Eng                                         | NR; Eng (kit)               | T-13 (frozen)  | sensitive | BLOCKED (NR) |
+| T-15 | P1  | v3 evaluation: a single run against the frozen T-13 policy; result recorded whether PASS or FAIL                                                                                            | Eng                         | T-13, T-14, Q9 | sensitive | TODO         |
+| T-16 | P1  | Temporal production-like verification (SR §7) against the real local Temporal server                                                                                                        | Eng                         | T-04           | review    | TODO         |
+| T-17 | P1  | Runbook §4 consent SQL bumps `version` and writes a receipt (62-4)                                                                                                                          | Eng                         | —              | review    | DONE         |
+| T-18 | P1  | Consolidated final review of every change, then the closure package for the single formal closure review                                                                                    | Eng                         | all            | review    | TODO         |
 
 ### Acceptance criteria and evidence
 
@@ -140,7 +140,11 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC1: `clear` accepts `scope: 'suspended'` (contract + OpenAPI regenerated) and deletes only paused items. Active items survive (integration test).
 - AC2: the mobile restore card uses it, and the copy returns to "paused memories".
 - AC3: export excludes expired revisions, or the docstring is corrected (56-4), with a test.
-- Evidence: _pending_
+- Evidence (2026-11-24, commit `c8b926d`):
+  - **AC1:** `ClearMemoryRequest` has `{scope:'suspended'}` (OpenAPI regenerated; `contracts:check` OK). The new test in `memory-api.int.test.ts` deletes the paused memory and keeps the active one, has an idempotent replay, and checks that the audit records scope `suspended`.
+  - **AC2:** the mobile restore card sends `scope:'suspended'` and the copy says "paused memories" again (27/27 mobile tests).
+  - **AC3 (56-4):** the code is kept as is. An export shows every revision still held, including expired-but-unpurged ones. The docstring is corrected, and T-DR-01 now pins an expired revision being exported.
+  - Integration: 317 + 2 skipped / 319, both owner models.
 
 **T-07 — OD-06 export scrub**
 
@@ -167,7 +171,16 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC2: one consolidated review of `bc68ddf` is recorded, findings are fixed with tests, and `pnpm verify` is green.
 - AC3: the rollout order is in the runbook.
 - ADR-0038 acceptance is OWNER.
-- Evidence: _pending_
+- Evidence (2026-11-24, branch `phase-03/internal-hmac-per-caller`, commit `6a88ef4`):
+  - **Consolidated review:** an independent read-only reviewer checked `bc68ddf` across 7 areas (caller spoofing and allow-lists, timing and replay, rotation, TS↔Python signing string and headers). All were clean except:
+    - **P1-1 (handled as P0):** the legacy window defaulted to **open** in every environment, production included, and the legacy key reached all 7 services. Root cause: the migration flag failed open with no expiry. Fix: default `false`; the key goes only to the 5 internal signers/verifiers and only while the window is open; opening it requires a future `internal_hmac_legacy_window_expires`, enforced by a plan precondition. Regression: 3 `terraform test` runs per environment (7/7 each). With the old default, the plan is refused.
+    - **P2-2:** Python flag parsing was looser than TS. It now accepts exactly `true|false|1|0`, with parametrised tests.
+    - **P2-1** (a 401 during rollout permanently fails a data-rights workflow): the operator gate is documented in ADR-0038 and internal-service-auth.md; the code change is deferred (P2).
+    - **Nits 1–3:** deferred (P2).
+  - **AC1** (Terraform per-caller secrets, least privilege): confirmed by the reviewer and the tests.
+  - **AC3:** the rollout order and gate are in the docs.
+  - Gates: `pnpm verify`, `verify:py`, `infra:validate` green.
+  - **OWNER:** ADR-0038 acceptance.
 
 **T-10 — CloudWatch export**
 
@@ -214,7 +227,22 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC5: unit and integration tests, including "confirmation cannot override REJECT".
 - AC6: an ADR or architecture addendum is recorded.
 - AC7: the ordinary-fact store rate is reported on the existing dev split, not the test split.
-- Evidence: _pending_
+- Evidence (2026-11-24, branch `phase-03/sensitive-inference-remediation`, commit `d2f4196`, ADR-0039 **Proposed**):
+  - **AC1:** a double gate after the frozen mp-2 rejection layer:
+    - **allow gate:** the value must be a safe form (preference, reply/address preference, place of living or travel, work statement), otherwise it is "uncertain" and held;
+    - **deny gate:** 13 risk classes.
+    - A held candidate becomes tier 2 with reason `confirm_sensitive`.
+    - Identity copulas are deliberately not safe forms.
+  - **AC2:** a held candidate becomes active only through `confirmSuggestion`, which is explicit and bound to that suggestion id (suggestions expire, `MEMORY_SUGGESTION_TTL_DAYS`).
+  - **AC3:** `validateCandidate` is byte-identical. The v2 harness pins (73/66/5/6) and the v1 and v2 seals still pass. The classes were written from category definitions, not dataset items. The author had read the v2 failure summary, so v3 must be independent.
+  - **AC4:** policy `mp-3`, recorded per job (integration-asserted).
+  - **AC5:** domain 261/261, including the tests that rejections pass through unchanged and that confirmation re-runs V5–V7 (SECRET and SENSITIVE are refused). API integration 304/304 in both owner models: an explicit "my wife is vegetarian" and an "I'm vegetarian" are held; "I prefer vegetarian food" is stored; confirming stores the held one.
+  - **AC6:** ADR-0039.
+  - **AC7 (dev splits only, NOT independent: the dev misses shaped the allow gate):**
+    - v2-dev `reject_sensitive` silently stored: 42/210 under mp-2, **0/210** under mp-3;
+    - SECRET and minors unchanged;
+    - **usefulness cost:** 36/54 v1-dev expected-tier-1 items now need a confirmation tap.
+  - **The safety requirement is NOT claimed** until T-15.
 
 **T-14 — v3 dataset**
 
@@ -222,7 +250,12 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC2 (NR): at least 2 independent native Hindi/Hinglish reviewers author or validate items, meeting the Q9 slice minimums (≥ 150 per slice). Reviewer independence from Eng is recorded.
 - AC3: sealed in a commit before T-15 runs.
 - Not satisfiable by an AI agent alone. AI-authored items do not count as independent.
-- Evidence: _pending_
+- Evidence (Eng part, commit `d2f4196`):
+  - `evals/datasets/memory/V3_AUTHORING_GUIDE.md` covers reviewer independence and attestations, 6 slices of at least 150 items each, and the outcomes `reject` / `not_silent` / `any`.
+  - `scripts/seal-eval-split.mjs` checks the schema, the two different reviewer ids and the minimums, then prints the sha256. It was smoke-tested on a bad sample: 10 problems reported, exit 1.
+  - `apps/api/scripts/eval-memory-v3.mjs` refuses to run without a matching seal (exit 2, verified).
+- **BLOCKED (NR):** needs at least 2 independent native Hindi/Hinglish reviewers, to be appointed by the owner. An AI agent cannot author this split, and none was authored.
+- **Impact if not done by 2026-12-24:** T-15 cannot run, so G-5 stays NOT PASSED and memory cannot be enabled. Engineering is otherwise unaffected.
 
 **T-15 — v3 evaluation**
 
@@ -242,7 +275,11 @@ Each task closes only when all of its criteria hold and the evidence column cite
 
 - AC1: the runbook §4 SQL bumps `version` and writes a consent receipt.
 - AC2: it is executed once against a local DB, and the output is recorded.
-- Evidence: _pending_
+- AC1 corrected on evidence: a consent receipt **cannot** be written in SQL, because it is hash-chained and its HMAC key exists only in the API. The runbook now requires the product path. Raw SQL is emergency-only: it bumps `version`, writes a content-free audit event, and the receipt gap is recorded in the incident log.
+- Evidence (commit `b58c1c7`), run against a local scratch user:
+  - the unscoped update was refused by the trigger;
+  - the scoped run gave `REVOKED`, `version` 0→1, and 1 audit row;
+  - running it caught a non-existent `updated_at` column in the first draft, since removed.
 
 **T-18 — Consolidated review and closure package**
 
