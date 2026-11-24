@@ -47,8 +47,8 @@ All three branches are based on the #62 tip `cf5f18c`. They are independent of e
 
 | ID   | Pri | Task (scope)                                                                                                                                                                                | Owner                       | Depends on     | Branch    | Status |
 | ---- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------- | --------- | ------ |
-| T-01 | P0  | Migration ownership (54-2): every GRANT on migration-owned objects is applied by the migration role; `roles.sql` keeps only role DDL for the master                                         | Eng                         | —              | review    | TODO   |
-| T-02 | P0  | Rolling-deploy safety (54-3): old signatures of the two conversation functions keep working during the deploy, with no caller clock honoured; grants are present without a separate step    | Eng                         | T-01           | review    | TODO   |
+| T-01 | P0  | Migration ownership (54-2): every GRANT on migration-owned objects is applied by the migration role; `roles.sql` keeps only role DDL for the master                                         | Eng                         | —              | review    | DONE   |
+| T-02 | P0  | Rolling-deploy safety (54-3): old signatures of the two conversation functions keep working during the deploy, with no caller clock honoured; grants are present without a separate step    | Eng                         | T-01           | review    | DONE   |
 | T-03 | P1  | `erase_user` restores the caller's scope on success (54-4) + definer allow-list test covers every schema and asserts `proconfig`/`proacl` (54-5)                                            | Eng                         | —              | review    | TODO   |
 | T-04 | P0  | Consent revocation (OD-03 a+b): re-check moved out of the stream-write queue, post-revoke text discarded, DB-error path labelled and tested (57-1, 57-2, 57-3)                              | Eng                         | —              | review    | TODO   |
 | T-05 | P0  | Billing of revoked or cancelled replies: no charge for text discarded on revoke; Redis reservation settled on every path (60-1 residual)                                                    | Eng                         | T-04           | review    | TODO   |
@@ -75,7 +75,12 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC1: no `GRANT … ON` an application object remains in `roles.sql`. Grants live in a script applied by the migration role, or in the migrations themselves.
 - AC2: the runbook names exactly one actor per step, with no contradiction.
 - AC3: the integration suite in the non-superuser-owner model passes with grants applied by a `NOSUPERUSER NOCREATEROLE` migration role. Role DDL is applied by a separate `CREATEROLE` role.
-- Evidence: _pending_
+- Evidence (2026-11-24, commit `d073996`):
+  - `infra/database/roles.sql` now holds role DDL only. `infra/database/grants.sql` holds every GRANT/REVOKE and is applied by the migration role. `db-roles.mjs <operator> <owner>`.
+  - The non-superuser harness applies `grants.sql` as `karen_owner_nonsuper` (NOSUPERUSER NOBYPASSRLS NOCREATEROLE).
+  - `pnpm test:integration` (apps/api): superuser model 305 passed, 2 skipped (the nonsuper-only rolling test); nonsuper-owner model **307/307**.
+  - The runbook (`database-migrations.md` steps 1, 4, 8, 9), the RDS verification doc, the probe header and the memory runbook now name one actor per file.
+  - `pnpm verify` and `pnpm infra:validate` (4/4) green.
 
 **T-02 — Rolling-deploy safety (54-3)**
 
@@ -83,7 +88,13 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC2: the old signatures ignore any caller-supplied clock or interval below 1 h, so the B5.6 guarantee holds.
 - AC3: the drop of the compatibility wrappers is scheduled for a named later release.
 - AC4: regression test, run in both owner models.
-- Evidence: _pending_
+- Evidence (2026-11-24, commit `d073996`):
+  - Migration `20261125100000_rolling_deploy_compat` adds INVOKER wrappers for the old signatures plus guarded EXECUTE grants on all six new functions.
+  - `test/rolling-deploy.int.test.ts` stages previous release → Phase 03 migrations, with **no** grants run.
+    - Without the fix: 2/2 **fail** (`function … does not exist`, `permission denied for function reap_stale_generations`).
+    - With the fix: 2/2 pass.
+  - `definer-owner.int.test.ts` T-NEW1-04: only the clock-free functions are definers, and a forged clock 30 days ahead with zero retention neither purges recent events nor reaps a live lease. Passes in both models.
+  - AC3: the contract step (drop the wrappers and their 2 grant lines) is scheduled for the first release after every pod runs the Phase 03 build. Runbook step 9.- Evidence: _pending_
 
 **T-03 — Erasure scope + definer allow-list (54-4, 54-5)**
 
@@ -249,3 +260,4 @@ Each task closes only when all of its criteria hold and the evidence column cite
 | Date       | Change                                                                      |
 | ---------- | --------------------------------------------------------------------------- |
 | 2026-11-24 | Tracker created from FR, SR and PD; scope frozen; 18 tasks, 11 P2 deferrals |
+| 2026-11-24 | T-01, T-02 DONE (`d073996`)                                                 |
