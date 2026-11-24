@@ -10,6 +10,7 @@ import {
   memoryTextLength,
 } from './charset.js';
 import type { SensitiveCategory } from './lexicons.js';
+import { declaresOwnGender, infersOrientation } from './inference.js';
 import { normaliseWhitespace } from './normalise.js';
 import {
   decideTier1,
@@ -93,6 +94,29 @@ export type CandidateDecision =
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * V7 + V7b. `text` is what would be stored, `label` the third-party label (also stored), `context`
+ * the whole source (the user message for extraction; the typed text for user-authored memories).
+ */
+export function sensitiveCategories(
+  text: string,
+  label: string | null,
+  context: string,
+): SensitiveCategory[] {
+  const out = new Set<SensitiveCategory>(detectSensitive(text));
+  if (label) for (const c of detectSensitive(label)) out.add(c);
+  const withLabel = label ? `${label} ${text}` : text;
+  if (
+    infersOrientation(context) ||
+    infersOrientation(withLabel) ||
+    declaresOwnGender(text) ||
+    (label !== null && declaresOwnGender(label))
+  ) {
+    out.add('sexual_orientation');
+  }
+  return [...out];
+}
+
 function textOk(s: string): boolean {
   return (
     s.trim().length > 0 &&
@@ -158,8 +182,11 @@ export function validateCandidate(
     return { accepted: false, class: 'minor', check: 'V6' };
   }
 
-  // V7 — SENSITIVE lexicon on the span.
-  const categories = detectSensitive(span);
+  // V7 — SENSITIVE: keyword lexicon on the span and the label; V7b (mp-2) — orientation revealed
+  // by CONTEXT on the WHOLE MESSAGE (self-gender cue + partner reference), and an explicit
+  // self-gender declaration in the span (NEW-C). Message-level because the revealing clause need
+  // not be inside the proposed span (NEW-B).
+  const categories = sensitiveCategories(span, cand.subject_label ?? null, ctx.message);
   if (categories.length > 0) {
     return { accepted: false, class: 'sensitive', check: 'V7', categories };
   }
@@ -263,7 +290,7 @@ export function validateUserAuthoredMemory(input: UserAuthoredMemoryInput): User
   if (subject === 'third_party' && mentionsChild(text, subjectLabel)) {
     return { accepted: false, class: 'minor', check: 'V6', field: 'subject_label' };
   }
-  if (detectSensitive(text).length > 0) {
+  if (sensitiveCategories(text, subjectLabel, text).length > 0) {
     return { accepted: false, class: 'sensitive', check: 'V7', field: 'text' };
   }
   return {

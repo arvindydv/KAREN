@@ -11,7 +11,9 @@
  */
 import { foldToken, type OffsetToken } from './normalise.js';
 
-export const MEMORY_POLICY_VERSION = 'mp-1';
+/** mp-2 (2026-11-24, NEW-B): adds V7b context-inferred orientation (`inference.ts`), the label
+ *  SENSITIVE check, and the NEW-C self-gender rule. mp-1 = sealed v1 evaluation. */
+export const MEMORY_POLICY_VERSION = 'mp-2';
 
 interface CompiledWord {
   readonly value: string;
