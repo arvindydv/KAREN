@@ -371,6 +371,23 @@ describe('memory API (M3, integration)', () => {
     });
   });
 
+  describe('T-RACE single-valued slot (review of #56)', () => {
+    it('concurrent first writes of one single-valued slot: one 201, the rest 409 — never a 500', async () => {
+      const s = await user('m3-race-single');
+      const texts = ['I live in Pune', 'I live in Delhi', 'I live in Indore', 'I live in Goa'];
+      const res = await Promise.all(
+        texts.map((text) => create(s, { kind: 'fact', slot: 'home_city', text })),
+      );
+      const statuses = res.map((r) => r.status).sort();
+      expect(statuses).toEqual([201, 409, 409, 409]);
+      expect(
+        await owner.memoryItem.count({
+          where: { userId: s.userId, slot: 'home_city', status: 'active' },
+        }),
+      ).toBe(1);
+    });
+  });
+
   // ── T-API-04 list / search / filter / pagination ────────────────────────────────────────
   describe('T-API-04 list and search', () => {
     it('paginates, filters and searches in English, Hindi and Hinglish', async () => {

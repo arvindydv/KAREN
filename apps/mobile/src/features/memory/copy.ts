@@ -20,9 +20,15 @@ export const MEMORY_COPY = {
     `You have ${n} ${n === 1 ? 'memory' : 'memories'} from before you turned memory off.`,
   // H6 interim copy: the POLICY is stated; no date and no duration.
   suspendedDetail:
-    'They aren’t used. Restore them, or delete them now. Memories you don’t restore will be deleted automatically after a grace period.',
+    'They aren’t used. Restore them, or delete them. Memories you don’t restore will be deleted automatically after a grace period.',
   restore: 'Restore',
-  deleteNow: 'Delete them now',
+  // The API can only clear ALL memories (ClearMemoryRequest has no `suspended` scope), so this
+  // action says so plainly — it removes memories in use too, not just the paused ones.
+  deleteNow: 'Delete all memories now',
+  deleteSuspendedTitle: 'Delete all your memories?',
+  deleteSuspendedBody:
+    'This deletes every memory — the paused ones and any you are using now — and every suggestion. Your chats are not changed. This can’t be undone. To delete only one memory, open it from the list.',
+  deleteSuspendedConfirm: 'Delete all',
   decideLater: 'Decide later',
   empty: 'No memories yet.',
   emptyDetail: 'Ask KAREN to remember something in a chat, or add one yourself.',
@@ -69,6 +75,8 @@ export const MEMORY_COPY = {
     duplicate: 'Already saved',
     failed: 'Couldn’t save — try again',
     undo: 'Undo',
+    undone: 'Removed from memory',
+    undoPartial: 'Some memories couldn’t be removed — try Undo again.',
     view: 'View',
     review: 'Review',
     refused: {
