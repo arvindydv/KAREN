@@ -95,6 +95,12 @@ export class MemoryDeletionService {
     userId: string,
     req: ClearMemoryRequest,
   ): Promise<ClearMemoryResponse> {
+    // T-06: `suspended` deletes only paused items (their revisions cascade); suggestions and
+    // pending jobs are not "paused memories" and are left alone.
+    if (req.scope === 'suspended') {
+      const paused = await tx.memoryItem.deleteMany({ where: { userId, status: 'suspended' } });
+      return { items_deleted: paused.count, suggestions_deleted: 0, pending_saves_canceled: 0 };
+    }
     const where =
       req.scope === 'all'
         ? { userId }

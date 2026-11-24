@@ -10,7 +10,8 @@ const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() 
 
 /**
  * The `memory` section of a data export (arch §10.2): every memory row of the user with
- * provenance and unexpired revisions, pending suggestions, extraction job outcomes (no content)
+ * provenance and every revision still held (incl. expired-but-unpurged, 56-4), pending suggestions,
+ * extraction job outcomes (no content)
  * and access events (ids only). Shared by `GET /v1/memory/export` and the account export
  * (`DataRightsService.collect()`), so both are complete by construction (T-DR-01).
  * Suspended and expired-but-not-yet-purged rows are included: export shows what is stored.

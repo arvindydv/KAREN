@@ -291,7 +291,7 @@ describe('Restore card (suspended memories)', () => {
       json(200, { items_deleted: 3, suggestions_deleted: 0, pending_saves_canceled: 0 }),
   });
 
-  it('the delete action says it deletes ALL memories, and the buttons are reachable', async () => {
+  it('the delete action deletes ONLY paused memories (T-06), and the buttons are reachable', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
       buttons?.find((b) => b.style === 'destructive')?.onPress?.();
     });
@@ -301,16 +301,18 @@ describe('Restore card (suspended memories)', () => {
     // Not hidden behind a grouped (accessible) container.
     expect(screen.getByRole('button', { name: MEMORY_COPY.restore })).toBeTruthy();
     const del = screen.getByRole('button', { name: MEMORY_COPY.deleteNow });
-    expect(MEMORY_COPY.deleteNow).toMatch(/all/i);
+    expect(MEMORY_COPY.deleteNow).toMatch(/paused/i);
     await fireEvent.press(del);
     expect(alert).toHaveBeenCalledWith(
       MEMORY_COPY.deleteSuspendedTitle,
       MEMORY_COPY.deleteSuspendedBody,
       expect.anything(),
     );
-    expect(MEMORY_COPY.deleteSuspendedBody).toMatch(/every memory/i);
+    expect(MEMORY_COPY.deleteSuspendedBody).toMatch(/only the memories from before/i);
     await waitFor(() =>
-      expect(calls.find((c) => c.path === '/v1/memory/clear')?.body).toEqual({ scope: 'all' }),
+      expect(calls.find((c) => c.path === '/v1/memory/clear')?.body).toEqual({
+        scope: 'suspended',
+      }),
     );
   });
 

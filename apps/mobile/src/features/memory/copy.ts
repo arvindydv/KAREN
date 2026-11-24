@@ -22,13 +22,12 @@ export const MEMORY_COPY = {
   suspendedDetail:
     'They aren’t used. Restore them, or delete them. Memories you don’t restore will be deleted automatically after a grace period.',
   restore: 'Restore',
-  // The API can only clear ALL memories (ClearMemoryRequest has no `suspended` scope), so this
-  // action says so plainly — it removes memories in use too, not just the paused ones.
-  deleteNow: 'Delete all memories now',
-  deleteSuspendedTitle: 'Delete all your memories?',
+  // T-06: the server `suspended` clear scope deletes ONLY the paused memories.
+  deleteNow: 'Delete paused memories',
+  deleteSuspendedTitle: 'Delete your paused memories?',
   deleteSuspendedBody:
-    'This deletes every memory — the paused ones and any you are using now — and every suggestion. Your chats are not changed. This can’t be undone. To delete only one memory, open it from the list.',
-  deleteSuspendedConfirm: 'Delete all',
+    'This deletes only the memories from before you turned memory off. Memories you are using now, your suggestions and your chats are not changed. This can’t be undone.',
+  deleteSuspendedConfirm: 'Delete paused',
   decideLater: 'Decide later',
   empty: 'No memories yet.',
   emptyDetail: 'Ask KAREN to remember something in a chat, or add one yourself.',

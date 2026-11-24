@@ -92,14 +92,14 @@ function MemoryHome({ status }: { status: MemoryStatusResponse }) {
         onPress: guard(() => actions.clear({ scope: 'all' })),
       },
     ]);
-  // The API has no "suspended only" clear scope, so this deletes ALL memories — and says so.
+  // T-06: the server deletes only the paused memories (`suspended` scope); active ones stay.
   const confirmDeleteSuspended = () =>
     Alert.alert(MEMORY_COPY.deleteSuspendedTitle, MEMORY_COPY.deleteSuspendedBody, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: MEMORY_COPY.deleteSuspendedConfirm,
         style: 'destructive',
-        onPress: guard(() => actions.clear({ scope: 'all' })),
+        onPress: guard(() => actions.clear({ scope: 'suspended' })),
       },
     ]);
 
