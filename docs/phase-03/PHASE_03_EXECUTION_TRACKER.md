@@ -1,0 +1,251 @@
+# Phase 03 — execution tracker (single source of truth)
+
+- **Window:** 2026-11-24 → **2026-12-24** (30 calendar days), per the Execution Acceleration and
+  Closure Directive of 2026-11-24.
+- **Baseline (frozen):** `PHASE_03_MILESTONE_PLAN.md`, `PHASE_03_MEMORY_ARCHITECTURE.md`, ADR-0036,
+  PRs #54–#62, the three remediation branches. Inputs: `PHASE_03_FINAL_REVIEW.md` (FR),
+  `PHASE_03_SECURITY_REMEDIATION.md` (SR), `PHASE_03_PENDING_DECISIONS.md` (PD).
+- **Scope rule:** only P0 and P1 work may expand the implementation. P2 is recorded and deferred.
+  - **P0:** critical security, privacy, data-integrity or correctness issue.
+  - **P1:** required for Phase 03 acceptance.
+  - **P2:** an improvement that can safely be deferred.
+- **Status words:**
+  - **TODO**
+  - **IN PROGRESS**
+  - **DONE**: every acceptance criterion is met and evidence is recorded. It is not reopened without new evidence of a defect.
+  - **BLOCKED**: the blocker is named.
+  - **DEFERRED**: P2.
+  - **OWNER**: needs an owner, legal or human action, not engineering.
+- **Never implied by DONE:** merge, production deploy, production migration, paid model call,
+  `MEMORY_FEATURE_ENABLED` activation (stays `false` everywhere), legal approval, or Gate 03
+  acceptance (directive §7).
+- **Owners:** _Eng_ = engineering (Claude Code under owner direction) · _Owner_ = product/repo
+  owner · _Legal_ = counsel · _NR_ = independent native Hindi/Hinglish reviewers (to be appointed).
+
+## Branches
+
+All three branches are based on the #62 tip `cf5f18c`. They are independent of each other: local only, not pushed, no PR yet.
+
+| Branch                                     | Worktree        | Holds                                                                                                     |
+| ------------------------------------------ | --------------- | --------------------------------------------------------------------------------------------------------- |
+| `phase-03/review-remediation`              | `../karen-rev`  | Review fixes, DB/migration, consent, billing, deletion, export, ledger, observability tasks; this tracker |
+| `phase-03/sensitive-inference-remediation` | `../karen-sens` | mp-2, sealed v2 (FAIL, preserved), confirmation net, v3 harness                                           |
+| `phase-03/internal-hmac-per-caller`        | `../karen-hmac` | Per-caller internal signing keys (ADR-0038)                                                               |
+
+## Already closed — not reopened (directive §3)
+
+| Item                           | Branch / commit              | Evidence                                                                                                  |
+| ------------------------------ | ---------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 56-1 single-slot race → 500    | review-remediation `9f5f407` | Regression test 3/3 in both owner models (FR §3)                                                          |
+| 60-1 busy-run as success       | review-remediation `9f5f407` | `JobBusy` + attempts 6 tests (FR §3)                                                                      |
+| 61-1 … 61-5 mobile defects     | review-remediation `9f5f407` | Mobile tests for 503/412, flag-off, a11y, undo (FR §3)                                                    |
+| 62-1 / 62-2 alarm dims, report | review-remediation `9f5f407` | `infra:validate` 4/4 (FR §3)                                                                              |
+| mp-2 V7b orientation policy    | sensitive `3088f99`          | 220/220 domain tests. **v2 FAIL is recorded and preserved** (`7fda85e`). The v1 and v2 sets are untouched |
+| Per-caller HMAC code           | hmac `bc68ddf`               | FINAL_TEST_REPORT §4. Remaining work is T-09                                                              |
+
+## Task register
+
+| ID   | Pri | Task (scope)                                                                                                                                                                                | Owner                       | Depends on     | Branch    | Status |
+| ---- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------- | --------- | ------ |
+| T-01 | P0  | Migration ownership (54-2): every GRANT on migration-owned objects is applied by the migration role; `roles.sql` keeps only role DDL for the master                                         | Eng                         | —              | review    | TODO   |
+| T-02 | P0  | Rolling-deploy safety (54-3): old signatures of the two conversation functions keep working during the deploy, with no caller clock honoured; grants are present without a separate step    | Eng                         | T-01           | review    | TODO   |
+| T-03 | P1  | `erase_user` restores the caller's scope on success (54-4) + definer allow-list test covers every schema and asserts `proconfig`/`proacl` (54-5)                                            | Eng                         | —              | review    | TODO   |
+| T-04 | P0  | Consent revocation (OD-03 a+b): re-check moved out of the stream-write queue, post-revoke text discarded, DB-error path labelled and tested (57-1, 57-2, 57-3)                              | Eng                         | —              | review    | TODO   |
+| T-05 | P0  | Billing of revoked or cancelled replies: no charge for text discarded on revoke; Redis reservation settled on every path (60-1 residual)                                                    | Eng                         | T-04           | review    | TODO   |
+| T-06 | P1  | Memory deletion correctness: server `suspended` clear scope (61-3 proper fix, contract change); export excludes expired revisions (56-4)                                                    | Eng                         | —              | review    | TODO   |
+| T-07 | P0  | OD-06: scrub deleted memories from unexpired exports in the delete transaction (SR §3 option B)                                                                                             | Eng                         | T-06           | review    | TODO   |
+| T-08 | P0  | OD-13: append-only deletion ledger + post-restore replay job + local restore drill; S3 Object Lock bucket written in Terraform (not applied)                                                | Eng                         | T-07           | review    | TODO   |
+| T-09 | P1  | Per-service signing keys: Terraform per-caller secrets, consolidated review of `bc68ddf`                                                                                                    | Eng; Owner accepts ADR-0038 | —              | hmac      | TODO   |
+| T-10 | P1  | CloudWatch metric export: ADOT collector sidecar (`awsemf`) in Terraform; local check of the emitted EMF dimension sets                                                                     | Eng                         | —              | review    | TODO   |
+| T-11 | P1  | Memory alarm verification: an automated test that each alarm's dimensions equal an EMF label set the code emits; alarms enabled only together with T-10                                     | Eng                         | T-10           | review    | TODO   |
+| T-12 | P0  | RLS and account-erasure regression suite: catalog-driven test that every `user_id` table is FORCE-RLS, denies cross-user access, and is empty for the user after `erase_user`               | Eng                         | T-03           | review    | TODO   |
+| T-13 | P0  | Confirmation-based memory safety (NEW-B a): risky, uncertain or inferred self-facts never persist silently (tier 2); SECRET/minor/legal restrictions hard-reject regardless of confirmation | Eng                         | —              | sensitive | TODO   |
+| T-14 | P1  | v3 dataset: authoring kit, sealing procedure, harness support. **Authored and reviewed by independent native Hindi/Hinglish reviewers**, not by Eng                                         | NR; Eng (kit)               | T-13 (frozen)  | sensitive | TODO   |
+| T-15 | P1  | v3 evaluation: a single run against the frozen T-13 policy; result recorded whether PASS or FAIL                                                                                            | Eng                         | T-13, T-14, Q9 | sensitive | TODO   |
+| T-16 | P1  | Temporal production-like verification (SR §7) against the real local Temporal server                                                                                                        | Eng                         | T-04           | review    | TODO   |
+| T-17 | P1  | Runbook §4 consent SQL bumps `version` and writes a receipt (62-4)                                                                                                                          | Eng                         | —              | review    | TODO   |
+| T-18 | P1  | Consolidated final review of every change, then the closure package for the single formal closure review                                                                                    | Eng                         | all            | review    | TODO   |
+
+### Acceptance criteria and evidence
+
+Each task closes only when all of its criteria hold and the evidence column cites the actual commands and results.
+
+**T-01 — Migration ownership (54-2)**
+
+- AC1: no `GRANT … ON` an application object remains in `roles.sql`. Grants live in a script applied by the migration role, or in the migrations themselves.
+- AC2: the runbook names exactly one actor per step, with no contradiction.
+- AC3: the integration suite in the non-superuser-owner model passes with grants applied by a `NOSUPERUSER NOCREATEROLE` migration role. Role DDL is applied by a separate `CREATEROLE` role.
+- Evidence: _pending_
+
+**T-02 — Rolling-deploy safety (54-3)**
+
+- AC1: after migrating, the runtime role can call both the old and the new signatures without re-running any grants script.
+- AC2: the old signatures ignore any caller-supplied clock or interval below 1 h, so the B5.6 guarantee holds.
+- AC3: the drop of the compatibility wrappers is scheduled for a named later release.
+- AC4: regression test, run in both owner models.
+- Evidence: _pending_
+
+**T-03 — Erasure scope + definer allow-list (54-4, 54-5)**
+
+- AC1: after a successful `erase_user`, `current_setting('karen.user_id', true)` equals the caller's value from before the call. Test covers success and every early outcome.
+- AC2: the allow-list test enumerates every non-system schema and asserts the pinned `search_path` and no PUBLIC EXECUTE for every `SECURITY DEFINER` function.
+- Evidence: _pending_
+
+**T-04 — Consent revocation and text disposal (OD-03 a+b)**
+
+- AC1: the re-check runs on its own timer, independent of stream-write backlog. A test with a blocked writer still detects revoke within one interval plus query time.
+- AC2: on revoke, the persisted reply is `incomplete` with no assistant text generated after the last passing re-check. No partial text is sent after detection.
+- AC3: a DB error in the re-check aborts with a distinct, tested code and log message (fail closed).
+- AC4: the decision register wording reads "about one interval".
+- Evidence: _pending_
+
+**T-05 — Billing of revoked or cancelled replies**
+
+- AC1: a revoke-aborted reply records zero billable usage, and its reservation is released.
+- AC2: the Redis reservation is settled in `finally` on every extraction-run exit path, including `JobBusy`.
+- AC3: the existing rules for cancelled replies are unchanged and asserted.
+- AC4: unit and integration tests.
+- Evidence: _pending_
+
+**T-06 — Memory deletion correctness**
+
+- AC1: `clear` accepts `scope: 'suspended'` (contract + OpenAPI regenerated) and deletes only paused items. Active items survive (integration test).
+- AC2: the mobile restore card uses it, and the copy returns to "paused memories".
+- AC3: export excludes expired revisions, or the docstring is corrected (56-4), with a test.
+- Evidence: _pending_
+
+**T-07 — OD-06 export scrub**
+
+- AC1: in the same transaction as delete or clear, deleted item ids and their revisions are removed from every unexpired export of that user, and `export_sha256` is recomputed.
+- AC2: a content-free audit event is written.
+- AC3: expired and other users' exports are untouched.
+- AC4: integration tests for delete, clear-all, clear-suspended, and concurrent export generation.
+- The limit on already-downloaded files is disclosed in `PD` for LEG-5.
+- Evidence: _pending_
+
+**T-08 — OD-13 deletion ledger and replay**
+
+- AC1: append-only `privacy.deletion_ledger` (ids only). It is written in the same transaction as every memory delete or clear, thread delete, revoke suspension and erasure. It cannot be updated or deleted by the runtime role.
+- AC2: an outbox exporter ships rows to an object store (S3 Object Lock in Terraform; a local filesystem/MinIO target for the drill).
+- AC3: an idempotent replay job re-applies deletions after a restore point.
+- AC4: local drill: snapshot → delete → restore snapshot → replay → deleted ids absent. Scripted and recorded.
+- AC5: runbook §7 replaced.
+- AWS drill: BLOCKED (no AWS environment, needs approval).
+- Evidence: _pending_
+
+**T-09 — Per-service signing keys**
+
+- AC1: Terraform defines one secret per caller and injects only the needed secrets into each task.
+- AC2: one consolidated review of `bc68ddf` is recorded, findings are fixed with tests, and `pnpm verify` is green.
+- AC3: the rollout order is in the runbook.
+- ADR-0038 acceptance is OWNER.
+- Evidence: _pending_
+
+**T-10 — CloudWatch export**
+
+- AC1: an ADOT sidecar is in the ECS task definitions with an `awsemf` exporter, namespace `var.app_metrics_namespace`, and resource-to-telemetry off.
+- AC2: a local collector run (file exporter, same pipeline) shows the exact dimension sets per `karen_memory_*` metric.
+- AC3: `pnpm infra:validate` passes.
+- Real CloudWatch series: BLOCKED (no AWS environment).
+- Evidence: _pending_
+
+**T-11 — Alarm verification**
+
+- AC1: a test derives each alarm's dimension set from Terraform and asserts that it equals a label set emitted in code. The test fails on drift.
+- AC2: `memory_alarms_enabled` stays `false` until T-10 is applied in an approved environment.
+- Live alarm firing: BLOCKED.
+- Evidence: _pending_
+
+**T-12 — RLS and erasure regression suite**
+
+- AC1: catalog-driven. Every table with a `user_id` column is RLS ENABLE + FORCE.
+- AC2: a cross-user SELECT/UPDATE/DELETE as the runtime role affects 0 rows.
+- AC3: after `erase_user`, the user has 0 rows in every such table. Proof rows such as data-rights requests are exempt by an explicit, reviewed allow-list.
+- AC4: a new user table without RLS makes the test fail.
+- AC5: runs in both owner models.
+- Evidence: _pending_
+
+**T-13 — Confirmation-based safety architecture**
+
+- AC1: three deterministic outcomes:
+  - REJECT: SECRET, minors, legal/policy classes. Not overridable by confirmation.
+  - CONFIRM (tier 2): a recall-oriented risk net covering partner, family role, body/health, money, faith, community/caste, age, identity-number shapes, gendered self-reference, and any model-label uncertainty or inference.
+  - STORE: everything else.
+- AC2: no CONFIRM-class candidate is persisted as active without an explicit user confirmation bound to that candidate. Confirmations expire.
+- AC3: rules are written from the category specification, not from v1/v2 items. v1 and v2 are untouched (hash check).
+- AC4: the policy version is bumped and recorded per job.
+- AC5: unit and integration tests, including "confirmation cannot override REJECT".
+- AC6: an ADR or architecture addendum is recorded.
+- AC7: the ordinary-fact store rate is reported on the existing dev split, not the test split.
+- Evidence: _pending_
+
+**T-14 — v3 dataset**
+
+- AC1 (Eng): an authoring guide, schema, sealing script (hash + commit-before-run), and harness support for `v3`.
+- AC2 (NR): at least 2 independent native Hindi/Hinglish reviewers author or validate items, meeting the Q9 slice minimums (≥ 150 per slice). Reviewer independence from Eng is recorded.
+- AC3: sealed in a commit before T-15 runs.
+- Not satisfiable by an AI agent alone. AI-authored items do not count as independent.
+- Evidence: _pending_
+
+**T-15 — v3 evaluation**
+
+- AC1: a single run against the frozen T-13 policy and the sealed v3 set.
+- AC2: the report states PASS or FAIL against the approved Q9 rules (lower bound). Zero-tolerance gates mean 0 silently stored.
+- AC3: no tuning after unsealing. A failure is recorded, and a fix needs a v4.
+- Evidence: _pending_
+
+**T-16 — Temporal production-like verification**
+
+- AC1: the SR §7 procedure runs against `temporalio/temporal` from `pnpm infra:up`. It covers a happy path, an API kill mid-run step with `JobBusy` takeover, and a Temporal restart mid-workflow.
+- AC2: zero stuck `running` jobs after `terminate_stale_jobs`.
+- AC3: the script and log are committed.
+- Evidence: _pending_
+
+**T-17 — Runbook consent SQL (62-4)**
+
+- AC1: the runbook §4 SQL bumps `version` and writes a consent receipt.
+- AC2: it is executed once against a local DB, and the output is recorded.
+- Evidence: _pending_
+
+**T-18 — Consolidated review and closure package**
+
+- AC1: one review per branch diff, with each finding recorded as severity, root cause, fix, regression test and evidence.
+- AC2: `pnpm verify`, `pnpm test:integration` (both owner models), `pnpm verify:py`, `pnpm contracts:check` and `pnpm infra:validate` are green on each branch.
+- AC3: a closure package lists DONE / BLOCKED / OWNER items with impact.
+- Evidence: _pending_
+
+## Deferred (P2) — recorded, not scheduled
+
+| Ref  | Item                                                                                         | Why it is safe to defer                                                                                                                              |
+| ---- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 55-1 | `terminate_stale_jobs` without `SKIP LOCKED`                                                 | Liveness only; no deadlock path; feature off                                                                                                         |
+| 55-2 | `purge_expired` caps users, not rows per user                                                | Long transaction at scale only; no data risk                                                                                                         |
+| 55-3 | Document `extraction_jobs_owner_lookup USING (true)`                                         | Documentation; content-free columns                                                                                                                  |
+| 56-2 | Active-item cap overshoot by N−1                                                             | Cap is provisional; bounded                                                                                                                          |
+| 56-3 | Replay 200 vs 201; rate limit before idempotency claim                                       | Client-visible nuance; no data risk                                                                                                                  |
+| 56-5 | Conversation delete lock order                                                               | No deadlock path found                                                                                                                               |
+| 57-4 | UTF-16 vs code-point max length                                                              | Fail-safe direction (rejects)                                                                                                                        |
+| 60-3 | `startWorkflow` without connect timeout                                                      | Availability under Temporal outage; feature off                                                                                                      |
+| 60-4 | Daily job cap overshoot; metrics inside TX-B                                                 | Bounded; observability nuance                                                                                                                        |
+| 61-6 | Search debounce                                                                              | UX                                                                                                                                                   |
+| v2-D | Detector misses found on v2 (Aadhaar `91…`, "voter card", minors phrasings, `jaati`/`seekh`) | Not fixed individually: that would tune on a spent test split. Covered by class in T-13 (identity-number shapes, age, community → CONFIRM or REJECT) |
+
+## Owner, legal and approval items (not engineering; tracked for impact)
+
+| ID            | Item                                                              | Blocks                                      |
+| ------------- | ----------------------------------------------------------------- | ------------------------------------------- |
+| NEW-A         | Accept ADR-0037                                                   | Merging #54 → the whole stack               |
+| NEW-D         | Accept ADR-0038                                                   | Merging the HMAC branch                     |
+| OD-03         | Confirm (a)+(b), as implemented in T-04                           | Release                                     |
+| NEW-B / NEW-C | Confirm the T-13 architecture; NEW-C stays on                     | Gate 03 (G-5)                               |
+| Q9            | Approve eval rules (lower bound)                                  | T-15 verdict                                |
+| LEG-1…5       | All legal questions (PD §C)                                       | Release                                     |
+| APP-1…6       | Paid calls, flag, launch, Gate 02                                 | Production                                  |
+| AWS           | An approved non-production AWS env (RDS, secrets, S3, CloudWatch) | T-08/T-10/T-11 live parts, RDS verification |
+| D13           | Merge #54 → #62 + three remediation PRs                           | Integration on `main`                       |
+
+## Change log
+
+| Date       | Change                                                                      |
+| ---------- | --------------------------------------------------------------------------- |
+| 2026-11-24 | Tracker created from FR, SR and PD; scope frozen; 18 tasks, 11 P2 deferrals |
