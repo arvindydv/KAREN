@@ -17,10 +17,10 @@ Per-caller keys (ADR-0038): each caller signs with `INTERNAL_HMAC_SECRET_<CALLER
 ## Migration from the shared secret (ADR-0038)
 
 1. Create `api/INTERNAL_HMAC_SECRET_API`, `temporal-worker/INTERNAL_HMAC_SECRET_TEMPORAL_WORKER`, `web/INTERNAL_HMAC_SECRET_WEB`, `admin/INTERNAL_HMAC_SECRET_ADMIN` (distinct, `openssl rand -hex 32`) and set values out of band.
-2. Deploy ai-service with `INTERNAL_HMAC_SECRET_API` and `INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true`.
+2. Open the legacy window: in Terraform, set `internal_hmac_allow_legacy_shared = true` **and** a future `internal_hmac_legacy_window_expires`. The default is `false`, and a plan without an expiry, or after it, fails. Deploy ai-service with `INTERNAL_HMAC_SECRET_API`. Only api, ai-service, temporal-worker, web and admin receive the legacy key; provider-worker and voice-agent never do.
 3. Deploy the api (all four keys + flag): it now signs to ai-service with its own key and accepts legacy and per-caller signatures.
-4. Deploy temporal-worker, web and admin: they now sign with their own keys. Confirm no rejection spikes.
-5. Set `internal_hmac_allow_legacy_shared = false` in Terraform, remove `INTERNAL_SERVICE_HMAC_SECRET` from task definitions, redeploy all, then delete `shared/INTERNAL_SERVICE_HMAC_SECRET`.
+4. Gate: proceed only after the ai-service and api deploys from steps 2–3 are confirmed running and show no rejections for 15 minutes. A worker that receives a 401 fails its data-rights workflow permanently. Then deploy temporal-worker, web and admin: they now sign with their own keys. Confirm there are no rejection spikes.
+5. Close the window with `internal_hmac_allow_legacy_shared = false` (the default). This removes `INTERNAL_SERVICE_HMAC_SECRET` from every task definition. Redeploy all, then delete `shared/INTERNAL_SERVICE_HMAC_SECRET`.
 
 Never switch a caller before its verifier accepts the new key: the worker treats 401 as non-retryable.
 

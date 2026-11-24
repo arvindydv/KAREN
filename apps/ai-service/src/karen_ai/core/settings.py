@@ -15,7 +15,14 @@ from pathlib import Path
 from typing import Annotated, Final, Literal
 from urllib.parse import quote
 
-from pydantic import Field, PrivateAttr, SecretStr, StringConstraints, model_validator
+from pydantic import (
+    Field,
+    PrivateAttr,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from karen_ai.contracts import (
@@ -118,6 +125,20 @@ class Settings(BaseSettings):
     internal_service_hmac_secret: SecretStr | None = None
     internal_service_hmac_secret_previous: SecretStr | None = None
     internal_hmac_allow_legacy_shared: bool = False
+
+    @field_validator("internal_hmac_allow_legacy_shared", mode="before")
+    @classmethod
+    def _strict_legacy_flag(cls, value: object) -> object:
+        """Same accepted spellings as the TypeScript services (T-09, review P2-2): true|false|1|0.
+
+        pydantic's bool would also take "yes"/"on"/"t" and any case, so a value that the TS services
+        refuse at boot could silently open the legacy window here.
+        """
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value in {"true", "false", "1", "0"}:
+            return value in {"true", "1"}
+        raise ValueError("INTERNAL_HMAC_ALLOW_LEGACY_SHARED must be true, false, 1 or 0")
 
     # Shared coordination store (ADR-0013): daily AI budget + internal-auth replay cache.
     # Either REDIS_URL (local) or the ECS-style parts injected by Terraform.

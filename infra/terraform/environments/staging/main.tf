@@ -85,10 +85,14 @@ locals {
 
   s = module.secrets.secret_arns
 
-  common_secrets = {
+  # T-09 / P1-1: the legacy shared key reaches ONLY the internal signers/verifiers, and only while
+  # the migration window is open. provider-worker and voice-agent never receive it.
+  legacy_hmac = var.internal_hmac_allow_legacy_shared ? {
     INTERNAL_SERVICE_HMAC_SECRET = local.s["shared/INTERNAL_SERVICE_HMAC_SECRET"]
-    LOG_PSEUDONYMIZATION_KEY     = local.s["shared/LOG_PSEUDONYMIZATION_KEY"]
-    SENTRY_DSN                   = local.s["shared/SENTRY_DSN"]
+  } : {}
+  common_secrets = {
+    LOG_PSEUDONYMIZATION_KEY = local.s["shared/LOG_PSEUDONYMIZATION_KEY"]
+    SENTRY_DSN               = local.s["shared/SENTRY_DSN"]
   }
   temporal_secrets = {
     TEMPORAL_ADDRESS   = local.s["shared/TEMPORAL_ADDRESS"]
@@ -109,7 +113,7 @@ locals {
 
   service_secrets = {
     # api: signs as karen-api; verifies the worker (internal routes) and both BFFs (client IP).
-    api = merge(local.common_secrets, local.temporal_secrets, local.livekit_secrets, local.redis_secret,
+    api = merge(local.common_secrets, local.legacy_hmac, local.temporal_secrets, local.livekit_secrets, local.redis_secret,
       local.internal_hmac.api, local.internal_hmac.temporal_worker, local.internal_hmac.web, local.internal_hmac.admin, {
         DATABASE_URL              = local.s["api/DATABASE_URL"]
         ACCESS_TOKEN_SIGNING_KEYS = local.s["api/ACCESS_TOKEN_SIGNING_KEYS"]
@@ -120,12 +124,12 @@ locals {
         CONSENT_RECEIPT_KEY       = local.s["api/CONSENT_RECEIPT_KEY"]
         STAFF_DATABASE_URL        = local.s["api/STAFF_DATABASE_URL"]
     })
-    "ai-service" = merge(local.common_secrets, local.redis_secret, local.internal_hmac.api, {
+    "ai-service" = merge(local.common_secrets, local.legacy_hmac, local.redis_secret, local.internal_hmac.api, {
       OPENROUTER_API_KEY  = local.s["ai-service/OPENROUTER_API_KEY"]
       LANGFUSE_PUBLIC_KEY = local.s["ai-service/LANGFUSE_PUBLIC_KEY"]
       LANGFUSE_SECRET_KEY = local.s["ai-service/LANGFUSE_SECRET_KEY"]
     })
-    "temporal-worker" = merge(local.common_secrets, local.temporal_secrets, local.redis_secret, local.internal_hmac.temporal_worker, {
+    "temporal-worker" = merge(local.common_secrets, local.legacy_hmac, local.temporal_secrets, local.redis_secret, local.internal_hmac.temporal_worker, {
     })
     "provider-worker" = merge(local.common_secrets, local.temporal_secrets, local.redis_secret, {
       PROVIDER_WEBHOOK_SECRETS = local.s["provider-worker/PROVIDER_WEBHOOK_SECRETS"]
@@ -133,8 +137,8 @@ locals {
     "voice-agent" = merge(local.common_secrets, local.livekit_secrets)
     # BFFs sign the end-user IP they forward to the API (per-IP limits per user, not per BFF).
     # The legacy shared key stays injected only during the migration (ADR-0038, step 4 removes it).
-    web   = merge({ SENTRY_DSN = local.s["shared/SENTRY_DSN"], INTERNAL_SERVICE_HMAC_SECRET = local.s["shared/INTERNAL_SERVICE_HMAC_SECRET"] }, local.internal_hmac.web)
-    admin = merge({ SENTRY_DSN = local.s["shared/SENTRY_DSN"], INTERNAL_SERVICE_HMAC_SECRET = local.s["shared/INTERNAL_SERVICE_HMAC_SECRET"] }, local.internal_hmac.admin)
+    web   = merge({ SENTRY_DSN = local.s["shared/SENTRY_DSN"] }, local.legacy_hmac, local.internal_hmac.web)
+    admin = merge({ SENTRY_DSN = local.s["shared/SENTRY_DSN"] }, local.legacy_hmac, local.internal_hmac.admin)
   }
 
   # ---------------------------------------------------- plain environment --
@@ -557,4 +561,20 @@ module "monitoring" {
     provider-events = module.sqs_provider_events.dlq_name
   }
   eventbridge_rule_names = module.eventbridge.rule_names
+}
+
+# T-09 / P1-1: the legacy shared-key window cannot be left open by accident: opening it requires an
+# expiry, and a plan after that expiry fails.
+resource "terraform_data" "internal_hmac_legacy_window_guard" {
+  input = var.internal_hmac_allow_legacy_shared
+  lifecycle {
+    precondition {
+      condition = !var.internal_hmac_allow_legacy_shared || (
+        var.internal_hmac_legacy_window_expires != null &&
+        can(timecmp(var.internal_hmac_legacy_window_expires, plantimestamp())) &&
+        try(timecmp(var.internal_hmac_legacy_window_expires, plantimestamp()) > 0, false)
+      )
+      error_message = "internal_hmac_allow_legacy_shared=true requires a future internal_hmac_legacy_window_expires (RFC 3339)."
+    }
+  }
 }

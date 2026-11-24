@@ -361,3 +361,15 @@ def test_api_key_rules(make_settings: SettingsFactory) -> None:
         make_settings(
             internal_hmac_secret_api=TEST_HMAC_SECRET, internal_service_hmac_secret=TEST_HMAC_SECRET
         )
+
+
+@pytest.mark.parametrize("raw", ["yes", "on", "t", "TRUE", "True", "y", ""])
+def test_legacy_flag_rejects_loose_spellings(make_settings: SettingsFactory, raw: str) -> None:
+    """T-09 / P2-2: parsed exactly like the TypeScript services (true|false|1|0), fail closed."""
+    with pytest.raises(ValidationError, match="INTERNAL_HMAC_ALLOW_LEGACY_SHARED must be"):
+        make_settings(internal_hmac_allow_legacy_shared=raw)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("true", True), ("1", True), ("false", False), ("0", False)])
+def test_legacy_flag_accepts_ts_spellings(make_settings: SettingsFactory, raw: str, expected: bool) -> None:
+    assert make_settings(internal_hmac_allow_legacy_shared=raw).internal_hmac_allow_legacy_shared is expected

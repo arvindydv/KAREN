@@ -46,23 +46,36 @@ api → ai-service calls (billable completions, memory extraction).
 
 1. Create the four per-caller secrets and set values out of band (distinct, ≥ 32 chars).
 2. Deploy **ai-service** (verifier of the api) with `INTERNAL_HMAC_SECRET_API` and
-   `INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true` (Terraform default during the migration). The old api
-   still signs with the legacy key and is accepted.
+   `INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true`. **The Terraform default is `false` (fail closed, T-09):**
+   open the window explicitly with `internal_hmac_allow_legacy_shared = true` **and** a future
+   `internal_hmac_legacy_window_expires`. A plan without an expiry, or after it, fails. While the
+   window is open, only the five internal signers and verifiers receive the legacy key;
+   provider-worker and voice-agent never do. The old api still signs with the legacy key and is
+   accepted.
 3. Deploy the **api** (verifier of worker/BFFs, caller of ai-service) with all four keys and the
    flag. It now signs to ai-service with its own key and accepts both legacy and per-caller
    signatures.
 4. Deploy the **callers** temporal-worker, web, admin. They now sign with their own keys. Watch
    `internal_auth_rejected` (ai-service) and "Rejected internal request" (api) logs.
-5. Set `internal_hmac_allow_legacy_shared = false`, remove `INTERNAL_SERVICE_HMAC_SECRET` from
-   every task definition, redeploy, then delete `shared/INTERNAL_SERVICE_HMAC_SECRET`.
+5. Set `internal_hmac_allow_legacy_shared = false` (the default). This removes
+   `INTERNAL_SERVICE_HMAC_SECRET` from every task definition. Redeploy, then delete
+   `shared/INTERNAL_SERVICE_HMAC_SECRET`.
 
 Order matters: the worker treats a 401 as non-retryable, so a caller must never switch keys before
-its verifier accepts them.
+its verifier accepts them. A caller signs with its own key as soon as that key is present, so steps
+2 → 3 → 4 must be separate deploys, each verified before the next. This is an operator gate, not
+code (review P2-1, deferred).
+
+Pre-deploy checklist for step 4: ai-service and api are both running builds that hold the new keys,
+and their logs show no `internal_auth_rejected` / "Rejected internal request" for 15 minutes.
 
 ## Consequences
 
-- A compromised BFF can no longer forge worker or api calls; a compromised worker can no longer
-  call ai-service; each key can be rotated or revoked on its own.
+- **Once the legacy window is closed** (the default), a compromised BFF can no longer forge worker
+  or api calls, a compromised worker can no longer call ai-service, and each key can be rotated or
+  revoked on its own. While the window is open, the legacy key still lets its five holders sign as
+  any caller. That is why the window needs an expiry, and why provider-worker and voice-agent never
+  hold the key (review finding P1-1, fixed in T-09).
 - The caller header is now effectively authenticated (the key is chosen by it, so a mismatch
   fails), but a caller can still claim any route on its own allow-list.
 - More secrets to manage (4 + rotation partners). Admin's key is required by the api's Terraform

@@ -404,7 +404,13 @@ variable "identity" {
 }
 
 variable "internal_hmac_allow_legacy_shared" {
-  description = "ADR-0038 migration window: when true, services still accept/sign with the legacy shared INTERNAL_SERVICE_HMAC_SECRET (and log a warning). Set false only after every caller runs with its own INTERNAL_HMAC_SECRET_<CALLER> (docs/security/internal-service-auth.md)."
+  description = "ADR-0038 migration window: when true, the five internal signers/verifiers (api, ai-service, temporal-worker, web, admin) also receive and accept the legacy shared INTERNAL_SERVICE_HMAC_SECRET (and log a warning). Default FALSE (fail closed); open it explicitly per environment, with internal_hmac_legacy_window_expires, only for the rollout (docs/security/internal-service-auth.md)."
   type        = bool
-  default     = true
+  default     = false
+}
+
+variable "internal_hmac_legacy_window_expires" {
+  description = "Required when internal_hmac_allow_legacy_shared is true: RFC 3339 timestamp after which a plan refuses to keep the legacy window open (T-09, review finding P1-1)."
+  type        = string
+  default     = null
 }
