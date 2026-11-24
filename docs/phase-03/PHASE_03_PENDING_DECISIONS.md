@@ -1,147 +1,108 @@
-# Phase 03 — decisions, legal reviews and approvals still needed (2026-11-24)
+# Phase 03 — pending owner, legal and approval decisions (updated 2026-11-24, final review)
 
-Prepared after implementing M2b → M7 and NEW-1 (PRs #54–#61, stacked, **none merged**). Each item
-below is **OPEN** unless marked otherwise; nothing here is an owner decision until the owner records
-it in `PHASE_03_DECISION_REGISTER.md`. Where the code needed a behaviour before a decision, the
-behaviour is an **isolated engineering default** named in the item ("Built as"). No legal approval
-exists for anything.
+Supersedes the 2026-11-24 M7 version of this file. **Nothing here is an owner decision** until the
+owner records it in `PHASE_03_DECISION_REGISTER.md`. "Built as" = isolated engineering default in
+code today. References: `PHASE_03_FINAL_REVIEW.md` (FR), `PHASE_03_SECURITY_REMEDIATION.md` (SR),
+`PHASE_03_FINAL_TEST_REPORT.md` (TR). No legal approval exists for anything.
 
-## A. Owner decisions
+## A. The three new owner decisions
 
-### NEW-A — Accept ADR-0037 (NEW-1 fix design) and merge order
+### NEW-A — Accept ADR-0037 (PR #54)
 
-- **Question:** Accept the exact-id, owner-only, GUC-gated lookup policy that makes data export and
-  account erasure work under a non-superuser owner (PR #54)?
-- **Why:** Without it, every export and erasure fails on AWS/RDS (reproduced locally: 8 failing tests).
-- **Options:** (e) chosen design · (a) broad `USING (true)` owner policy · (b) split lookup table ·
-  (c) drop FORCE · (d) API passes user id.
-- **Security:** (e) grants the owner role exactly one row per call; runtime role unaffected (tested).
-  (a)/(c) expose every export payload to definer code. **Privacy:** export payloads stay owner-only.
-  **Ops:** deploy migration + `roles.sql` + API together (runbook step 9). **Cost:** none.
-- **Recommendation:** accept (e); merge #54 first. **Blocks:** any AWS deployment that runs data rights.
+- **Current behaviour:** an exact-id, owner-only, GUC-gated lookup policy lets the SECURITY DEFINER
+  data-rights functions read one row under FORCE RLS with a non-superuser owner.
+- **Evidence:** re-verified on a scratch NOSUPERUSER NOBYPASSRLS-owned database:
+  - the runtime role setting the GUC itself reads 0 rows;
+  - it cannot `SET ROLE` to the owner;
+  - the lookup returns exactly one row and clears the GUC;
+  - all 14 definer functions have a pinned `search_path` and are not PUBLIC-executable;
+  - integration passes in both owner models (TR §2).
 
-### OD-03 amendment — mid-reply stop on `AI_PROCESSING` revocation
+  Without this change, export and erasure fail on RDS.
 
-- **Question:** Confirm that the 2026-11-24 instruction ("stop generation if consent is revoked
-  mid-reply") replaces "abort option not adopted", with a residual window ≤ `CHAT_CONSENT_RECHECK_SECONDS` (default 5 s).
-- **Built as:** each runner re-checks the DB every 5 s, aborts upstream, ends `CONSENT_REQUIRED` (PR #57).
-- **Security/privacy:** stricter than D6's reading; no cross-instance dependency. **Ops:** one small
-  query per running reply per 5 s. **Recommendation:** confirm; keep 5 s. **Blocks:** nothing (shipped default).
+- **Issues accepted with it:**
+  - FR 54-2: the `roles.sql` ownership model contradicts itself. Verified that a CREATEROLE master cannot grant.
+  - FR 54-3: the migration is not compatible with a rolling deploy.
+  - FR 54-4: scope is not restored after a successful erase.
+- **Recommendation:** **accept**, on condition that 54-2 is resolved in the RDS plan before any AWS
+  deployment. **Blocks:** merging #54, and therefore the whole stack.
 
-### NEW-B — SENSITIVE zero-tolerance metric failed (2/296)
+### OD-03 amendment — mid-reply revocation and the 5-second re-check
 
-- **Question:** How to treat the two sealed-set misses (orientation implied by relationship context)?
-- **Why:** §13.4 requires "SENSITIVE stored = 0 on this set"; Gate 03 G-5 is not met.
-- **Options:** (a) new lexicon/heuristic + **new sealed v2 split** (the v1 split must not be tuned on);
-  (b) rely on the escalate-only model label once live extraction is approved (not evaluated);
-  (c) accept as disclosed residual risk (arch §13.4 already names it).
-- **Privacy:** (c) means some implied special-category data could be stored with user confirmation
-  only for tier 2, or directly for explicit tier-1 requests. **Recommendation:** (a) then (b); never (c) alone.
-- **Blocks:** Gate 03 (G-5), release.
+- **Current behaviour (#57):** every runner re-checks `AI_PROCESSING` every
+  `CHAT_CONSENT_RECHECK_SECONDS` (default 5 s) while streaming. On a revoke it aborts upstream and
+  returns `CONSENT_REQUIRED`. Safe with multiple instances.
+- **Corrected facts (FR 57-1…57-3):**
+  - The residual window is the interval **plus** the stream-write backlog **plus** query time.
+  - Replies shorter than the interval are never re-checked.
+  - Text generated inside the window is **kept** as an `incomplete` reply and may be charged the reserve.
+  - A database error fails closed, but it is mislabelled.
+- **Options:**
+  - (a) Confirm as is.
+  - (b) Also **discard** text generated after the revoke is detected (empty `incomplete`, no charge).
+  - (c) A 2 s interval (about 2.5× the queries).
+  - (d) A Redis revoke signal for a sub-second stop (adds a new moving part).
+- **Recommendation:** **(a) + (b).**
+  - Keep 5 s.
+  - Move the re-check out of the write queue.
+  - Discard post-revoke text.
+  - Fix the error label.
+  - Correct the register wording to "about one interval".
 
-### Q1 — Live extraction model with JSON-schema output via OpenRouter
+### NEW-B — SENSITIVE-data evaluation remediation
 
-- **Why:** prerequisite for APP-1. **Status:** not investigated (needs paid/live calls or catalog
-  verification; the free catalog lists `supports_json_schema` but it is unverified per model).
-- **Security:** structured output reduces parsing risk; the API re-validates regardless.
-  **Cost:** per-call; needs Q11. **Recommendation:** decide together with APP-1. **Blocks:** live extraction.
+- **Evidence (SR §1):**
+  - v1: 2/296 stored.
+  - mp-2 closes that failure class: v1 now stores 0, but that run is not independent.
+  - **Sealed v2 set, independent and blind: FAIL.** Stored: inferred orientation 73/216, fresh explicit 66/252, SECRET 5, minors 6.
+  - False positives on ordinary partner mentions: 0/180.
+- **Options:**
+  - (a) mp-2 plus a recall net: tier-2 confirmation for risky self-facts. Then the defect fixes, then a human-authored v3 set.
+  - (b) Also require the live model label (APP-1) to be evaluated before Gate 03.
+  - (c) Accept as residual risk.
+- **Recommendation:** **(a), then (b). Never (c).** Do not claim this is fixed until v3 passes the
+  approved Q9 rules.
+- **Switches to decide with legal:**
+  - `ORIENTATION_INFERENCE_MODE`: keep `any_gender_pair` until LEG-3.
+  - **NEW-C**: keep it on.
+- **Blocks:** Gate 03 (G-5) and any enablement.
 
-### Q2 — Devanagari word boundaries under the RDS locale
+## B. Remaining decisions (audit)
 
-- **Status:** **no longer on the production path** — M4b chose F2 (app-side tokens, locale-independent)
-  on evidence (`evals/reports/memory-retrieval.v1.md`). Local `en_US.utf8` keeps words whole. RDS NOT
-  VERIFIED (no RDS instance; probe R-21 ready). **Recommendation:** close as "not needed", run R-21 on
-  first non-production RDS for the record. **Blocks:** nothing.
+| ID    | Current implementation                                                                                                   | Outstanding question                                                    | Options                                                                       | Security / privacy                                                                   | Recommendation                                                                     | Depends on     | Still blocked        |
+| ----- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | -------------- | -------------------- |
+| Q1    | Mock extractor only; prompt `memory_extract.v1` catalogued but unused                                                    | Which OpenRouter model honours JSON-schema output; how the gateway asks | Free-catalog shortlist, then a capped paid probe                              | Structured output narrows parsing risk; the API re-validates anyway                  | Decide with APP-1; evaluate the model label on v3                                  | APP-1, Q11     | Live extraction, G-7 |
+| Q5    | Eligibility allow-list `MEMORY_CONSENT_ELIGIBLE_POLICY_VERSIONS` (empty = none); boot refuses deployed + flag on + empty | Notice text EN/HI, version id, eligible versions                        | Re-confirm everyone · grandfather old grants                                  | Existing grants predate the feature                                                  | **Explicit re-confirmation, no grandfathering**                                    | LEG-1          | Any enablement       |
+| Q7    | Additive `memory` section in `karen.data-export.v1`                                                                      | Keep v1 or bump to v2                                                   | v1 additive · v2                                                              | None                                                                                 | **Keep v1**                                                                        | —              | Nothing              |
+| Q9    | Provisional thresholds; Wilson intervals; ≥ 150 per slice; held-out splits                                               | Approve the rules and thresholds; point estimate or lower bound         | Point estimate · lower bound                                                  | Lower bound is stricter                                                              | Approve the rules; **lower bound** for safety rates; zero-tolerance means 0 stored | NEW-B          | G-6                  |
+| Q10   | Only `completed`/`incomplete` replies enqueue extraction                                                                 | Confirm that failed/canceled replies never enqueue                      | Confirm · also enqueue                                                        | Fewer extractions                                                                    | **Confirm**                                                                        | —              | Nothing              |
+| Q11   | Reserve 0.01 USD; mock costs 0                                                                                           | Reserve for a priced model                                              | Set it from the measured p99 cost                                             | Budget guard only                                                                    | Set after Q1                                                                       | Q1             | APP-1                |
+| Q12   | `delete_memories` defaults to false; the dialog says memories are kept and offers an explicit second button              | Approve the default and the copy                                        | Keep · delete by default                                                      | The copy mitigates the user's belief risk                                            | **Keep false**, with this dialog                                                   | Legal copy     | Release              |
+| Q15   | Not built                                                                                                                | Keep or drop the 12-month re-confirm prompt                             | Keep · drop                                                                   | Tied to a provisional duration                                                       | **Drop** for Phase 03                                                              | LEG-4          | Nothing              |
+| OD-02 | No date or duration in any copy; tests assert this                                                                       | Is a duration allowed in copy before legal review?                      | No · yes                                                                      | Durations are not approved promises                                                  | **No**                                                                             | LEG-2, LEG-4   | Release              |
+| OD-06 | Delete/clear leave unexpired exports (≤ 168 h) untouched                                                                 | Disclose, or scrub on delete                                            | Disclose · scrub (SR §3)                                                      | Scrub is stricter; a file already downloaded cannot be recalled either way           | **Scrub**, and disclose the downloaded-file limit                                  | LEG-5          | Release              |
+| OD-07 | V6 covers third-party children and a self-stated age < 18 or school grade; v2 found 6 misses                             | Legal scope; an account-level rule                                      | V6 only · disable memory for the account on a minor signal                    | V6 alone is leaky (v2)                                                               | V6 **plus account-level disable** when the user states an age < 18                 | LEG-3          | Release, G-5         |
+| OD-13 | Draft audit-replay procedure, not executable                                                                             | How to re-apply deletions after a restore                               | Audit replay · deletion ledger in S3 with Object Lock (SR §2) · disclose only | Without it, deletions come back after a restore                                      | **Deletion ledger plus a drilled replay**                                          | AWS env, LEG-5 | Production           |
+| NEW-C | An explicit self-gender declaration is rejected as SENSITIVE (mp-2 default)                                              | Can a self-gender statement alone be stored?                            | Store · reject                                                                | A stored gender plus any partner memory lets orientation be inferred across memories | **Reject** until LEG-3                                                             | LEG-3          | —                    |
+| NEW-D | Per-caller internal signing keys (ADR-0038, Proposed)                                                                    | Accept the ADR and the rollout order                                    | Accept · keep the shared secret (residual L-06)                               | Removes the BFF → worker-route forgery path                                          | **Accept**                                                                         | AWS secrets    | Production           |
 
-### Q3 / APP-3 — `pg_trgm`
+## C. Legal — all OPEN, no approval claimed. Technical evidence prepared
 
-- **Status:** not needed: Hinglish recall@5 0.993 on the sealed split meets the provisional target.
-  **Recommendation:** do not enable. **Blocks:** nothing.
+| ID    | Question for counsel                                             | Technical evidence                                                                                                             |
+| ----- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| LEG-1 | `MEMORY_STORAGE` notice and re-confirmation (Q5)                 | Allow-list and deploy guard (`apps/api/src/config/env.ts`); draft copy in `apps/mobile/src/features/memory/copy.ts`            |
+| LEG-2 | 30-day grace period, delete-now default, durations in copy       | `memory.suspension_grace()` DB constant; tests asserting no duration in copy; the 61-1 fix (no deletion after a failed revoke) |
+| LEG-3 | Sensitive categories, refusal copy, minors (OD-07), NEW-B, NEW-C | `lexicons.ts`, `inference.ts` (mp-2); v1 and **v2 reports, including failures**; the mode switches                             |
+| LEG-4 | Every retention period, including extraction jobs and backups    | `docs/database/memory-maintenance.md`; maintenance tests; backup retention undefined (no AWS environment)                      |
+| LEG-5 | Export window (OD-06) and backup/restore disclosure (OD-13)      | SR §2–§3; `DATA_EXPORT_TTL_HOURS`                                                                                              |
 
-### Q7 — Export format version
+## D. Approvals — all OPEN, none granted or assumed
 
-- **Built as:** additive `memory` section under `karen.data-export.v1` (readers of v1 unaffected).
-- **Options:** keep v1 additive · bump to v2. **Privacy:** none either way. **Recommendation:** keep v1.
-  **Blocks:** nothing (one-constant change if v2 is chosen).
-
-### Q9 — Evaluation thresholds and dataset rules
-
-- **Why:** M4b/M5b/M7 numbers are reported, not accepted, until approved. Provisional values:
-  EN ≥ 0.90, HI ≥ 0.80, Hinglish ≥ 0.80 (both recall numbers), SENSITIVE detection ≥ 0.98, zero
-  tolerances as listed. Results: retrieval slices meet all point estimates and lower bounds; SENSITIVE
-  detection 0.993 point estimate (lower bound 0.976 < 0.98); SENSITIVE stored = 2 (fails).
-- **Recommendation:** approve the rules as applied (held-out split, Wilson intervals, ≥ 150/slice) and
-  decide whether thresholds must hold at the point estimate or the lower bound. **Blocks:** Gate 03.
-
-### Q10 — Extraction after `failed` / `canceled` replies
-
-- **Built as:** not enqueued (`EXTRACTION_ELIGIBLE_REPLY_STATUSES`); a later successful regenerate of
-  the same message still enqueues. **Privacy:** fewer extractions. **Recommendation:** confirm.
-
-### Q11 — `MEMORY_EXTRACTION_RESERVE_USD` for a live model
-
-- **Built as:** 0.01 USD default (mock costs 0). Needs a priced model (Q1). **Blocks:** APP-1.
-
-### Q12 — Memories when deleting a chat
-
-- **Built as:** server option `delete_memories=true` (default false); mobile dialog states memories are
-  kept and offers "Delete chat and its memories" as an explicit second button. Copy is draft.
-- **Privacy:** default keeps user-chosen memories; risk is the user's belief — mitigated by the copy.
-  **Recommendation:** keep default false with this dialog. **Blocks:** release copy (legal).
-
-### Q15 — 12-month re-confirmation prompt
-
-- **Built as:** not built. **Options:** keep (provisional D12 duration, legal-gated) · drop.
-  **Recommendation:** drop for Phase 03; revisit with retention legal review. **Blocks:** nothing unless kept.
-
-### Q5 — `MEMORY_STORAGE` notice text and version (EN/HI)
-
-- **Built as:** eligibility allow-list `MEMORY_CONSENT_ELIGIBLE_POLICY_VERSIONS` (empty ⇒ nothing
-  eligible; boot refuses deployed + flag on + empty). **Legal:** LEG-1. **Blocks:** any enablement.
-
-### OD-02 — Dates/durations in product copy before legal review
-
-- **Built as:** none shown anywhere (asserted by mobile tests). **Recommendation:** keep until LEG-2/4.
-
-### OD-06 — Do memory deletes invalidate unexpired exports?
-
-- **Built as:** no (bounded `DATA_EXPORT_TTL_HOURS` window, to be disclosed). **Options:** disclose ·
-  also scrub `export_payload` on delete/clear (one call site). **Privacy:** scrubbing is stricter.
-  **Ops:** scrubbing makes a just-downloaded export link fail. **Recommendation:** disclose now; revisit.
-
-### OD-07 — Scope of "minors' data"
-
-- **Built as:** V6 (third-party children, self-stated age < 18 / school grade) — 160/160 detected on
-  the sealed set. No account-level rule. **Legal:** LEG-3. **Blocks:** release.
-
-### OD-10 — NEW-1 scheduling
-
-- **Status:** **scheduled by the 2026-11-24 instruction; implemented in PR #54** (see NEW-A).
-
-### OD-13 — Backup restore re-application
-
-- **Built as:** draft procedure only (`docs/runbooks/memory-operations.md` §7). **Options:** audit-log
-  replay (draft) · a dedicated deletion ledger table · disclose only. **Privacy:** without it, deletions
-  can reappear after a restore. **Recommendation:** dedicated append-only deletion ledger (ids only),
-  drilled before production. **Blocks:** production.
-
-## B. Legal reviews (all OPEN — no legal approval claimed)
-
-| ID    | What needs review                                                                                 | Evidence prepared                                                                                             |
-| ----- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| LEG-1 | `MEMORY_STORAGE` notice + re-confirmation of existing grants (Q5)                                 | Eligibility mechanism and env guard (M3); draft copy in `apps/mobile/src/features/memory/copy.ts`             |
-| LEG-2 | 30-day grace (`memory.suspension_grace()`), delete-now default, any date/duration in copy (OD-02) | DB constant (changed only by migration); interim copy with no duration (H6); tests asserting no duration text |
-| LEG-3 | Sensitive categories, refusal wording, minors' scope (OD-07)                                      | Lexicons `mp-1`; extraction evaluation report (incl. the 2 misses); refusal chip copy                         |
-| LEG-4 | Every retention period incl. extraction jobs (30 d after terminal, 24 h max age) and backups      | `docs/database/memory-maintenance.md`; env defaults; maintenance tests                                        |
-| LEG-5 | Export window disclosure (OD-06) and backup/restore disclosure (OD-13)                            | Export behaviour (M3), draft runbook §7                                                                       |
-
-## C. Separate approvals (all OPEN)
-
-| ID    | Approval                                             | State of the code                                                                                          |
-| ----- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| APP-1 | Live paid extraction                                 | Impossible today: `KAREN_FEATURE_MEMORY_EXTRACTION_LIVE=true` refuses startup; no live extractor exists    |
-| APP-2 | Paid embedding probe / model                         | Not built; §6.8 condition 1 holds (cross-script 0.167, paraphrase 0.200), conditions 2–3 not yet diagnosed |
-| APP-3 | `pg_trgm`                                            | Not requested (not needed)                                                                                 |
-| APP-4 | `MEMORY_FEATURE_ENABLED` in any deployed environment | Off everywhere; dashboards/alarms also off (`memory_alarms_enabled=false`)                                 |
-| APP-5 | Production memory launch                             | Requires Gate 03                                                                                           |
-| APP-6 | Gate 02 recorded GO                                  | Gate 02 is NO-GO (`docs/PHASE_02_REPORT.md` §7)                                                            |
+| ID    | Approval                                   | State today                                                             |
+| ----- | ------------------------------------------ | ----------------------------------------------------------------------- |
+| APP-1 | Live paid extraction                       | Impossible by construction: the live flag refuses startup (re-verified) |
+| APP-2 | Paid embedding probe / model               | Nothing built; no call made                                             |
+| APP-3 | `pg_trgm`                                  | Not needed                                                              |
+| APP-4 | `MEMORY_FEATURE_ENABLED` in any deployment | Off everywhere; no deployment exists                                    |
+| APP-5 | Production launch                          | Requires Gate 03                                                        |
+| APP-6 | Gate 02 recorded GO                        | Gate 02 is NO-GO                                                        |

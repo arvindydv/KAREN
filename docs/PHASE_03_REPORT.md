@@ -3,8 +3,8 @@
 - **Date:** 2026-11-24 · **Baseline:** `main` @ `e647f97` (M0, M1, M2a merged).
 - **Scope of this work:** NEW-1, M2b, M3, M4a, M4b, M5a, M5b, M6, M7 — authorised for
   development/test by the owner instruction of 2026-11-24 (`PHASE_03_M0_NOTE.md` §6).
-- **Merge state:** eight stacked PRs, **none merged** (merging needs the owner, D13):
-  #54 NEW-1 → #55 M2b → #56 M3 → #57 M4a → #58 M4b → #59 M5a → #60 M5b → #61 M6 → M7 (this PR).
+- **Merge state:** nine stacked PRs, **none merged** (merging needs the owner, D13):
+  #54 NEW-1 → #55 M2b → #56 M3 → #57 M4a → #58 M4b → #59 M5a → #60 M5b → #61 M6 → #62 M7.
 - **Feature flag:** `MEMORY_FEATURE_ENABLED=false` in every environment; nothing deployed; no paid
   call; no new extension; no production migration.
 - Evidence labels: **[V-local]** executed locally (docker PostgreSQL 17 / Redis / Temporal test
@@ -72,7 +72,7 @@ Migrations added (reviewed SQL, `BEGIN;…COMMIT;`, drift-clean against a fresh 
 | Mobile config + iOS/Android bundle                                                                                  | pass                                                                                                                                                     |
 | `pnpm infra:validate`                                                                                               | 4 passed                                                                                                                                                 |
 | Drift check vs fresh shadow DB                                                                                      | no difference                                                                                                                                            |
-| **CI on GitHub** (16 required checks each)                                                                          | #54–#60: **16/16 pass** each (observed 2026-11-24); #61: 14 pass, 2 still running at the time of writing; M7 PR: see its checks                          |
+| **CI on GitHub** (16 required checks each)                                                                          | #54–#62: **16/16 pass** each (re-observed 2026-11-24 in the final review, `docs/phase-03/PHASE_03_FINAL_TEST_REPORT.md`)                                 |
 | **Not executed**                                                                                                    | RDS anything; real Temporal cluster end-to-end; native device builds; live model runs; RDS performance                                                   |
 
 ### Evaluation summary (sealed test splits; Q9 thresholds not approved → reported, not accepted)
