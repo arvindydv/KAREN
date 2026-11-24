@@ -23,6 +23,8 @@ const APP_SCHEMAS = ['identity', 'consent', 'audit', 'platform', 'conversation',
  */
 const DEFINER_ALLOW_LIST = [
   'consent.lookup_data_rights_request(p_id uuid)',
+  // T-04: own reply that already ended CONSENT_REQUIRED only; deletes its token events.
+  'conversation.dispose_revoked_reply(p_message_id uuid)',
   'conversation.purge_expired(p_event_retention interval)',
   'conversation.reap_stale_generations()',
   'identity.erase_user(p_request_id uuid)',
@@ -266,6 +268,71 @@ describe('SECURITY DEFINER functions under the configured owner model (NEW-1)', 
         SELECT pg_get_functiondef('identity.erase_user(uuid)'::regprocedure) AS def`;
       for (const stmt of deletes!) expect(d!.def, stmt).toContain(stmt);
       expect(d!.def.match(/DELETE FROM "memory"\./g)).toHaveLength(6);
+    });
+  });
+
+  describe('T-04 conversation.dispose_revoked_reply is narrow', () => {
+    it("deletes token events only of the caller's own reply that ended CONSENT_REQUIRED", async () => {
+      const u = await mkUser();
+      const other = await mkUser();
+      const thread = await fixtures.conversationThread.create({
+        data: { userId: u, title: 't04', locale: 'en-IN', mode: 'standard' },
+      });
+      const q = await fixtures.conversationMessage.create({
+        data: {
+          userId: u,
+          threadId: thread.id,
+          seq: 1,
+          role: 'user',
+          status: 'completed',
+          content: 'q',
+        },
+      });
+      const mk = async (seq: number, errorCode: string | null, status: string) => {
+        const m = await fixtures.conversationMessage.create({
+          data: {
+            userId: u,
+            threadId: thread.id,
+            seq,
+            role: 'assistant',
+            status,
+            content: '',
+            replyToMessageId: q.id,
+            errorCode,
+            lastEventSeq: 1,
+          },
+        });
+        await fixtures.$executeRaw`
+          INSERT INTO conversation.message_events (user_id, message_id, seq, type, payload)
+          VALUES (${u}::uuid, ${m.id}::uuid, 1, 'token_delta', '{}'::jsonb)`;
+        return m.id;
+      };
+      const revoked = await mk(2, 'CONSENT_REQUIRED', 'failed');
+      const plainFail = await mk(3, 'GENERATION_TIMEOUT', 'failed');
+      await fixtures.conversationThread.update({ where: { id: thread.id }, data: { nextSeq: 4 } });
+      const call = (scope: string | null, id: string) =>
+        runtime.$transaction(async (tx) => {
+          if (scope) await tx.$executeRaw`SELECT set_config('karen.user_id', ${scope}, true)`;
+          const [r] = await tx.$queryRaw<
+            { n: number }[]
+          >`SELECT conversation.dispose_revoked_reply(${id}::uuid) AS n`;
+          return r!.n;
+        });
+      const left = async (id: string) =>
+        fixtures.messageEvent.count({ where: { messageId: id, type: 'token_delta' } });
+      expect(await call(null, revoked)).toBe(0); // no scope
+      expect(await call(other, revoked)).toBe(0); // another user's scope
+      expect(await call(u, plainFail)).toBe(0); // not a revoke
+      expect(await left(revoked)).toBe(1);
+      expect(await left(plainFail)).toBe(1);
+      expect(await call(u, revoked)).toBe(1);
+      expect(await left(revoked)).toBe(0);
+    });
+
+    it('the runtime role still has no DELETE on stream events', async () => {
+      const [r] = await fixtures.$queryRaw<{ d: boolean }[]>`
+        SELECT has_table_privilege('karen_api_runtime', 'conversation.message_events', 'DELETE') AS d`;
+      expect(r!.d).toBe(false);
     });
   });
 

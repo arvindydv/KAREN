@@ -78,6 +78,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON conversation.feedback TO karen_api_runti
 -- NEW-1 / B5.6 (20261124100000): no caller-supplied clock; retention clamped to >= 1 hour.
 GRANT EXECUTE ON FUNCTION conversation.reap_stale_generations() TO karen_api_runtime;
 GRANT EXECUTE ON FUNCTION conversation.purge_expired(interval) TO karen_api_runtime;
+-- T-04 / OD-03 b: disposes the token events of the caller's own reply that ended CONSENT_REQUIRED
+-- (narrow definer; the runtime role has no DELETE on message_events).
+GRANT EXECUTE ON FUNCTION conversation.dispose_revoked_reply(uuid) TO karen_api_runtime;
 -- 54-3 rolling-deploy wrappers (20261125100000): old signatures, caller clock ignored. This file
 -- runs mid-rollout, so it must keep granting them; remove these two lines in the same change as
 -- the migration that drops the wrappers.

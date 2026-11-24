@@ -42,6 +42,7 @@ code today. References: `PHASE_03_FINAL_REVIEW.md` (FR), `PHASE_03_SECURITY_REME
   - (b) Also **discard** text generated after the revoke is detected (empty `incomplete`, no charge).
   - (c) A 2 s interval (about 2.5× the queries).
   - (d) A Redis revoke signal for a sub-second stop (adds a new moving part).
+- **Engineering status (T-04, 2026-11-24):** (a) + (b) are implemented on `phase-03/review-remediation`: the re-check is off the write queue, post-revoke text is disposed (reply `failed`, empty, token events deleted, charge 0, no extraction), and the DB-error label is fixed. **The owner still has to confirm OD-03.**
 - **Recommendation:** **(a) + (b).**
   - Keep 5 s.
   - Move the re-check out of the write queue.
