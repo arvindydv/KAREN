@@ -50,8 +50,8 @@ All three branches are based on the #62 tip `cf5f18c`. They are independent of e
 | T-01 | P0  | Migration ownership (54-2): every GRANT on migration-owned objects is applied by the migration role; `roles.sql` keeps only role DDL for the master                                         | Eng                         | —              | review    | DONE   |
 | T-02 | P0  | Rolling-deploy safety (54-3): old signatures of the two conversation functions keep working during the deploy, with no caller clock honoured; grants are present without a separate step    | Eng                         | T-01           | review    | DONE   |
 | T-03 | P1  | `erase_user` restores the caller's scope on success (54-4) + definer allow-list test covers every schema and asserts `proconfig`/`proacl` (54-5)                                            | Eng                         | —              | review    | DONE   |
-| T-04 | P0  | Consent revocation (OD-03 a+b): re-check moved out of the stream-write queue, post-revoke text discarded, DB-error path labelled and tested (57-1, 57-2, 57-3)                              | Eng                         | —              | review    | TODO   |
-| T-05 | P0  | Billing of revoked or cancelled replies: no charge for text discarded on revoke; Redis reservation settled on every path (60-1 residual)                                                    | Eng                         | T-04           | review    | TODO   |
+| T-04 | P0  | Consent revocation (OD-03 a+b): re-check moved out of the stream-write queue, post-revoke text discarded, DB-error path labelled and tested (57-1, 57-2, 57-3)                              | Eng                         | —              | review    | DONE   |
+| T-05 | P0  | Billing of revoked or cancelled replies: no charge for text discarded on revoke; Redis reservation settled on every path (60-1 residual)                                                    | Eng                         | T-04           | review    | DONE   |
 | T-06 | P1  | Memory deletion correctness: server `suspended` clear scope (61-3 proper fix, contract change); export excludes expired revisions (56-4)                                                    | Eng                         | —              | review    | TODO   |
 | T-07 | P0  | OD-06: scrub deleted memories from unexpired exports in the delete transaction (SR §3 option B)                                                                                             | Eng                         | T-06           | review    | TODO   |
 | T-08 | P0  | OD-13: append-only deletion ledger + post-restore replay job + local restore drill; S3 Object Lock bucket written in Terraform (not applied)                                                | Eng                         | T-07           | review    | TODO   |
@@ -112,7 +112,16 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC2: on revoke, the persisted reply is `incomplete` with no assistant text generated after the last passing re-check. No partial text is sent after detection.
 - AC3: a DB error in the re-check aborts with a distinct, tested code and log message (fail closed).
 - AC4: the decision register wording reads "about one interval".
-- Evidence: _pending_
+- Design note: disposal removes **all** text of the stopped reply, not only text after the last passing check, because the revoke instant inside the window cannot be known. The reply ends `failed`, so **no memory extraction is enqueued (Q10)**. Before T-04 a revoked reply with text ended `incomplete` and _did_ enqueue extraction.
+- The first attempt granted the runtime role DELETE on `message_events`. The gates caught that it broke the "stream events never deleted by the request path" invariant (`conversations.int.test.ts`). It was replaced by the narrow definer `conversation.dispose_revoked_reply`, and the invariant still holds (asserted).
+- Evidence (2026-11-24, commit `5571a8c`):
+  - **AC1:** `consent-recheck.int.test.ts` "T-04 AC1" delays each token write by 2.5 s and requires detection < 2 s with a 1 s interval. It **fails** on the old code (no abort within 8 s) and passes now.
+  - **AC2:** the existing revoke test now asserts `failed`, `content ''`, 0 `token_delta` events, invocation `CONSENT_REQUIRED` and cost 0. It **fails** on the old code (`incomplete` with text).
+    - Narrowness of the definer is tested in `definer-owner.int.test.ts`: no scope → 0, another user → 0, a non-revoked reply → 0, own revoked → 1, and runtime has no DELETE.
+    - Mobile `chat-stream.test.ts` checks that live text is dropped on `failed` and kept on `incomplete` (18/18).
+  - **AC3:** "T-04 AC3" makes the re-check fail with a DB error. Result: `GENERATION_INTERRUPTED` (retryable) and invocation `CONSENT_CHECK_FAILED`. It **fails** on the old code (it was labelled `GENERATION_INTERRUPTED`).
+  - **AC4:** register OD-03 now reads "about one interval plus one consent query". PD OD-03 records that the engineering is done; owner confirmation is still required.
+  - Gates: integration 316 + 2 skipped / 318 (both owner models); `pnpm verify` green.
 
 **T-05 — Billing of revoked or cancelled replies**
 
@@ -120,7 +129,11 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC2: the Redis reservation is settled in `finally` on every extraction-run exit path, including `JobBusy`.
 - AC3: the existing rules for cancelled replies are unchanged and asserted.
 - AC4: unit and integration tests.
-- Evidence: _pending_
+- Evidence (2026-11-24, commit `5571a8c`):
+  - **AC1:** a revoked reply records 0 in the invocation and the ledger (T-04 AC2 test), and its reservation settles to 0.
+  - **AC2:** the extraction run settles in `finally`, once: 0 before the AI call, its cost after. `memory-extraction.int.test.ts` "T-05" covers a consent-query failure after reserving and a TX-B failure after the AI call. Each case must settle `memx:<job>:1` exactly once. It **fails** on the old code (nothing settled) and passes now.
+  - **AC3:** the cancel rule is unchanged. A cancelled reply with text is billed the reserve, and one without text 0. This is now asserted in `conversations.int.test.ts` "cancel stops a running answer".
+  - **Owner note (not a defect):** charging a user-cancelled partial answer the full reserve is a pre-existing product choice ("the upstream may have billed it") and stays OWNER-visible.
 
 **T-06 — Memory deletion correctness**
 
