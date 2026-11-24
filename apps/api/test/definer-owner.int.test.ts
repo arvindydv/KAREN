@@ -104,12 +104,29 @@ describe('SECURITY DEFINER functions under the configured owner model (NEW-1)', 
       expect(me).toEqual({ rolsuper: false, rolbypassrls: false });
     });
 
-    it('B2.1: the SECURITY DEFINER inventory is exactly the reviewed allow-list', async () => {
-      const rows = await fixtures.$queryRaw<{ f: string }[]>`
-        SELECT n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f
+    it('B2.1: the SECURITY DEFINER inventory is exactly the reviewed allow-list, in EVERY schema', async () => {
+      // 54-5 / T-03: every non-system schema (incl. public and any future one), not a fixed list;
+      // extension-owned functions are excluded (they are not ours to review here).
+      const rows = await fixtures.$queryRaw<
+        { f: string; config: string[] | null; publicExec: boolean }[]
+      >`
+        SELECT n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f,
+               p.proconfig AS config,
+               EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                        WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS "publicExec"
           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-         WHERE p.prosecdef AND n.nspname = ANY(${APP_SCHEMAS}) ORDER BY 1`;
+         WHERE p.prosecdef
+           AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+           AND n.nspname NOT LIKE 'pg_temp%'
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                            WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+         ORDER BY 1`;
       expect(rows.map((r) => r.f)).toEqual([...DEFINER_ALLOW_LIST].sort());
+      for (const r of rows) {
+        // Pinned search_path and no PUBLIC EXECUTE, asserted per function from the catalog.
+        expect(r.config, r.f).toEqual(['search_path=pg_catalog, pg_temp']);
+        expect(r.publicExec, r.f).toBe(false);
+      }
     });
   });
 
@@ -214,6 +231,21 @@ describe('SECURITY DEFINER functions under the configured owner model (NEW-1)', 
         expect(r!.o).toBe('not_due');
         expect(await scopeOf(tx)).toBeNull();
       });
+    });
+
+    it('the success path restores the caller scope too, set or unset (54-4, T-03)', async () => {
+      for (const prior of [null, randomUUID()]) {
+        const u = await mkUser('DELETION_REQUESTED');
+        const q = await mkRequest(u, 'deletion');
+        await runtime.$transaction(async (tx) => {
+          if (prior) await tx.$executeRaw`SELECT set_config('karen.user_id', ${prior}, true)`;
+          const [r] = await tx.$queryRaw<
+            { o: string }[]
+          >`SELECT identity.erase_user(${q}::uuid) AS o`;
+          expect(r!.o).toBe('completed');
+          expect(await scopeOf(tx)).toBe(prior);
+        });
+      }
     });
 
     it('keeps every DELETE of the M2a body, incl. all six memory tables (OD-12)', async () => {
