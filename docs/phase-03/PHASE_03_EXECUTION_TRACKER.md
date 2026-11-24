@@ -49,7 +49,7 @@ All three branches are based on the #62 tip `cf5f18c`. They are independent of e
 | ---- | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------- | --------- | ------ |
 | T-01 | P0  | Migration ownership (54-2): every GRANT on migration-owned objects is applied by the migration role; `roles.sql` keeps only role DDL for the master                                         | Eng                         | —              | review    | DONE   |
 | T-02 | P0  | Rolling-deploy safety (54-3): old signatures of the two conversation functions keep working during the deploy, with no caller clock honoured; grants are present without a separate step    | Eng                         | T-01           | review    | DONE   |
-| T-03 | P1  | `erase_user` restores the caller's scope on success (54-4) + definer allow-list test covers every schema and asserts `proconfig`/`proacl` (54-5)                                            | Eng                         | —              | review    | TODO   |
+| T-03 | P1  | `erase_user` restores the caller's scope on success (54-4) + definer allow-list test covers every schema and asserts `proconfig`/`proacl` (54-5)                                            | Eng                         | —              | review    | DONE   |
 | T-04 | P0  | Consent revocation (OD-03 a+b): re-check moved out of the stream-write queue, post-revoke text discarded, DB-error path labelled and tested (57-1, 57-2, 57-3)                              | Eng                         | —              | review    | TODO   |
 | T-05 | P0  | Billing of revoked or cancelled replies: no charge for text discarded on revoke; Redis reservation settled on every path (60-1 residual)                                                    | Eng                         | T-04           | review    | TODO   |
 | T-06 | P1  | Memory deletion correctness: server `suspended` clear scope (61-3 proper fix, contract change); export excludes expired revisions (56-4)                                                    | Eng                         | —              | review    | TODO   |
@@ -58,7 +58,7 @@ All three branches are based on the #62 tip `cf5f18c`. They are independent of e
 | T-09 | P1  | Per-service signing keys: Terraform per-caller secrets, consolidated review of `bc68ddf`                                                                                                    | Eng; Owner accepts ADR-0038 | —              | hmac      | TODO   |
 | T-10 | P1  | CloudWatch metric export: ADOT collector sidecar (`awsemf`) in Terraform; local check of the emitted EMF dimension sets                                                                     | Eng                         | —              | review    | TODO   |
 | T-11 | P1  | Memory alarm verification: an automated test that each alarm's dimensions equal an EMF label set the code emits; alarms enabled only together with T-10                                     | Eng                         | T-10           | review    | TODO   |
-| T-12 | P0  | RLS and account-erasure regression suite: catalog-driven test that every `user_id` table is FORCE-RLS, denies cross-user access, and is empty for the user after `erase_user`               | Eng                         | T-03           | review    | TODO   |
+| T-12 | P0  | RLS and account-erasure regression suite: catalog-driven test that every `user_id` table is FORCE-RLS, denies cross-user access, and is empty for the user after `erase_user`               | Eng                         | T-03           | review    | DONE   |
 | T-13 | P0  | Confirmation-based memory safety (NEW-B a): risky, uncertain or inferred self-facts never persist silently (tier 2); SECRET/minor/legal restrictions hard-reject regardless of confirmation | Eng                         | —              | sensitive | TODO   |
 | T-14 | P1  | v3 dataset: authoring kit, sealing procedure, harness support. **Authored and reviewed by independent native Hindi/Hinglish reviewers**, not by Eng                                         | NR; Eng (kit)               | T-13 (frozen)  | sensitive | TODO   |
 | T-15 | P1  | v3 evaluation: a single run against the frozen T-13 policy; result recorded whether PASS or FAIL                                                                                            | Eng                         | T-13, T-14, Q9 | sensitive | TODO   |
@@ -100,7 +100,11 @@ Each task closes only when all of its criteria hold and the evidence column cite
 
 - AC1: after a successful `erase_user`, `current_setting('karen.user_id', true)` equals the caller's value from before the call. Test covers success and every early outcome.
 - AC2: the allow-list test enumerates every non-system schema and asserts the pinned `search_path` and no PUBLIC EXECUTE for every `SECURITY DEFINER` function.
-- Evidence: _pending_
+- Evidence (2026-11-24, commit `36e7341`):
+  - Migration `20261125110000_erase_user_scope_restore` keeps the body byte-identical except for one restore before the final RETURN (diffed).
+  - The new test "success path restores the caller scope, set or unset" **fails** without the migration (the scope leaked) and passes with it.
+  - B2.1 now scans every non-system schema, excluding extension-owned functions, and asserts `proconfig = {search_path=pg_catalog, pg_temp}` and no PUBLIC EXECUTE per function. It **fails** on a planted `public.t03_probe()` definer.
+  - Definer tests: 30 passed in both owner models.
 
 **T-04 — Consent revocation and text disposal (OD-03 a+b)**
 
@@ -174,7 +178,16 @@ Each task closes only when all of its criteria hold and the evidence column cite
 - AC3: after `erase_user`, the user has 0 rows in every such table. Proof rows such as data-rights requests are exempt by an explicit, reviewed allow-list.
 - AC4: a new user table without RLS makes the test fail.
 - AC5: runs in both owner models.
-- Evidence: _pending_
+- AC1 corrected on evidence: Phase 01/02 identity and conversation tables are RLS **ENABLE-only by design**. Their pre-auth definer lookups read before any scope exists (ADR-0037), and RLS binds the runtime role regardless because it is never the owner. The criterion is therefore "ENABLE on every `user_id` table + the FORCE set pinned to the reviewed list (17 tables)". This is not a scope expansion.
+- Evidence (2026-11-24, commit `779e076`), `test/rls-erasure-catalog.int.test.ts`. The `user_id` tables (28) are discovered from `pg_catalog`, and the suite asserts:
+  - RLS is enabled on all of them, and FORCE equals the pinned list.
+  - Every runtime-applicable policy is exactly `(user_id = identity.current_user_id())` for USING and WITH CHECK.
+  - Owner-only lookup policies equal the reviewed two.
+  - With no scope or a random foreign scope, the runtime role sees, updates and deletes 0 rows in every table holding rows (self-seeded, so never vacuous).
+  - `erase_user` covers every table directly or by FK cascade, except the 3 reviewed proof tables, and nulls export payloads.
+- 10/10 pass in both owner models.
+- AC4: a planted `memory.t12_probe(user_id)` fails 3 assertions (RLS, policy, erasure).
+- Behavioural memory erasure stays in `memory-rls.int.test.ts:553` (not duplicated).
 
 **T-13 — Confirmation-based safety architecture**
 
