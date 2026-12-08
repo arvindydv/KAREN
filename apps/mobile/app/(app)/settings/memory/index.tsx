@@ -1,7 +1,7 @@
 import type { MemoryItem, MemoryStatusResponse } from '@karen/api-contracts';
 import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Pressable, Share, View } from 'react-native';
+import { Alert, Pressable, Share, Text, View } from 'react-native';
 import {
   Banner,
   Body,
@@ -66,6 +66,7 @@ function FeatureOff() {
 
 function MemoryHome({ status }: { status: MemoryStatusResponse }) {
   const router = useRouter();
+  const t = useTheme();
   const [filter, setFilter] = useState<MemoryFilter>({ q: '', status: 'all' });
   const list = useMemories(filter);
   const actions = useMemoryActions();
@@ -91,13 +92,14 @@ function MemoryHome({ status }: { status: MemoryStatusResponse }) {
         onPress: guard(() => actions.clear({ scope: 'all' })),
       },
     ]);
+  // T-06: the server deletes only the paused memories (`suspended` scope); active ones stay.
   const confirmDeleteSuspended = () =>
-    Alert.alert(MEMORY_COPY.clearAllTitle, MEMORY_COPY.clearAllBody, [
+    Alert.alert(MEMORY_COPY.deleteSuspendedTitle, MEMORY_COPY.deleteSuspendedBody, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
+        text: MEMORY_COPY.deleteSuspendedConfirm,
         style: 'destructive',
-        onPress: guard(() => actions.clear({ scope: 'all' })),
+        onPress: guard(() => actions.clear({ scope: 'suspended' })),
       },
     ]);
 
@@ -118,15 +120,16 @@ function MemoryHome({ status }: { status: MemoryStatusResponse }) {
       ) : null}
 
       {status.counts.suspended > 0 ? (
-        <View
-          accessible
-          accessibilityRole="summary"
-          accessibilityLabel={MEMORY_COPY.suspendedTitle(status.counts.suspended)}
-          style={{ gap: 8 }}
-        >
-          <Banner tone="warning">
-            {`${MEMORY_COPY.suspendedTitle(status.counts.suspended)} ${MEMORY_COPY.suspendedDetail}`}
-          </Banner>
+        // Not grouped (`accessible`) — a grouped View hides the buttons from screen readers. The
+        // header gives the card its label; Restore / Delete stay individually reachable.
+        <View style={{ gap: 8 }}>
+          <Text
+            accessibilityRole="header"
+            style={{ color: t.colors.textPrimary, fontWeight: '600' }}
+          >
+            {MEMORY_COPY.suspendedTitle(status.counts.suspended)}
+          </Text>
+          <Banner tone="warning">{MEMORY_COPY.suspendedDetail}</Banner>
           <PrimaryButton
             label={MEMORY_COPY.restore}
             disabled={status.consent !== 'eligible'}

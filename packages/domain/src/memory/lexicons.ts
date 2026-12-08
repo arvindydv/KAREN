@@ -11,7 +11,11 @@
  */
 import { foldToken, type OffsetToken } from './normalise.js';
 
-export const MEMORY_POLICY_VERSION = 'mp-1';
+/** mp-2 (2026-11-24, NEW-B): adds V7b context-inferred orientation (`inference.ts`), the label
+ *  SENSITIVE check, and the NEW-C self-gender rule. mp-1 = sealed v1 evaluation. */
+/** mp-3 (T-13, ADR-0039): adds the confirmation net (`risk-net.ts`) AFTER the mp-2 rejection layer;
+ * the rejection layer itself is unchanged (the sealed v2 result stays reproducible). */
+export const MEMORY_POLICY_VERSION = 'mp-3';
 
 interface CompiledWord {
   readonly value: string;

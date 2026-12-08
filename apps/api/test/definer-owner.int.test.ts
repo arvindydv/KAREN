@@ -23,6 +23,8 @@ const APP_SCHEMAS = ['identity', 'consent', 'audit', 'platform', 'conversation',
  */
 const DEFINER_ALLOW_LIST = [
   'consent.lookup_data_rights_request(p_id uuid)',
+  // T-04: own reply that already ended CONSENT_REQUIRED only; deletes its token events.
+  'conversation.dispose_revoked_reply(p_message_id uuid)',
   'conversation.purge_expired(p_event_retention interval)',
   'conversation.reap_stale_generations()',
   'identity.erase_user(p_request_id uuid)',
@@ -104,12 +106,29 @@ describe('SECURITY DEFINER functions under the configured owner model (NEW-1)', 
       expect(me).toEqual({ rolsuper: false, rolbypassrls: false });
     });
 
-    it('B2.1: the SECURITY DEFINER inventory is exactly the reviewed allow-list', async () => {
-      const rows = await fixtures.$queryRaw<{ f: string }[]>`
-        SELECT n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f
+    it('B2.1: the SECURITY DEFINER inventory is exactly the reviewed allow-list, in EVERY schema', async () => {
+      // 54-5 / T-03: every non-system schema (incl. public and any future one), not a fixed list;
+      // extension-owned functions are excluded (they are not ours to review here).
+      const rows = await fixtures.$queryRaw<
+        { f: string; config: string[] | null; publicExec: boolean }[]
+      >`
+        SELECT n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f,
+               p.proconfig AS config,
+               EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                        WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS "publicExec"
           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-         WHERE p.prosecdef AND n.nspname = ANY(${APP_SCHEMAS}) ORDER BY 1`;
+         WHERE p.prosecdef
+           AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+           AND n.nspname NOT LIKE 'pg_temp%'
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                            WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+         ORDER BY 1`;
       expect(rows.map((r) => r.f)).toEqual([...DEFINER_ALLOW_LIST].sort());
+      for (const r of rows) {
+        // Pinned search_path and no PUBLIC EXECUTE, asserted per function from the catalog.
+        expect(r.config, r.f).toEqual(['search_path=pg_catalog, pg_temp']);
+        expect(r.publicExec, r.f).toBe(false);
+      }
     });
   });
 
@@ -216,6 +235,21 @@ describe('SECURITY DEFINER functions under the configured owner model (NEW-1)', 
       });
     });
 
+    it('the success path restores the caller scope too, set or unset (54-4, T-03)', async () => {
+      for (const prior of [null, randomUUID()]) {
+        const u = await mkUser('DELETION_REQUESTED');
+        const q = await mkRequest(u, 'deletion');
+        await runtime.$transaction(async (tx) => {
+          if (prior) await tx.$executeRaw`SELECT set_config('karen.user_id', ${prior}, true)`;
+          const [r] = await tx.$queryRaw<
+            { o: string }[]
+          >`SELECT identity.erase_user(${q}::uuid) AS o`;
+          expect(r!.o).toBe('completed');
+          expect(await scopeOf(tx)).toBe(prior);
+        });
+      }
+    });
+
     it('keeps every DELETE of the M2a body, incl. all six memory tables (OD-12)', async () => {
       const m2a = readFileSync(
         fileURLToPath(
@@ -237,17 +271,135 @@ describe('SECURITY DEFINER functions under the configured owner model (NEW-1)', 
     });
   });
 
+  describe('T-04 conversation.dispose_revoked_reply is narrow', () => {
+    it("deletes token events only of the caller's own reply that ended CONSENT_REQUIRED", async () => {
+      const u = await mkUser();
+      const other = await mkUser();
+      const thread = await fixtures.conversationThread.create({
+        data: { userId: u, title: 't04', locale: 'en-IN', mode: 'standard' },
+      });
+      const q = await fixtures.conversationMessage.create({
+        data: {
+          userId: u,
+          threadId: thread.id,
+          seq: 1,
+          role: 'user',
+          status: 'completed',
+          content: 'q',
+        },
+      });
+      const mk = async (seq: number, errorCode: string | null, status: string) => {
+        const m = await fixtures.conversationMessage.create({
+          data: {
+            userId: u,
+            threadId: thread.id,
+            seq,
+            role: 'assistant',
+            status,
+            content: '',
+            replyToMessageId: q.id,
+            errorCode,
+            lastEventSeq: 1,
+          },
+        });
+        await fixtures.$executeRaw`
+          INSERT INTO conversation.message_events (user_id, message_id, seq, type, payload)
+          VALUES (${u}::uuid, ${m.id}::uuid, 1, 'token_delta', '{}'::jsonb)`;
+        return m.id;
+      };
+      const revoked = await mk(2, 'CONSENT_REQUIRED', 'failed');
+      const plainFail = await mk(3, 'GENERATION_TIMEOUT', 'failed');
+      await fixtures.conversationThread.update({ where: { id: thread.id }, data: { nextSeq: 4 } });
+      const call = (scope: string | null, id: string) =>
+        runtime.$transaction(async (tx) => {
+          if (scope) await tx.$executeRaw`SELECT set_config('karen.user_id', ${scope}, true)`;
+          const [r] = await tx.$queryRaw<
+            { n: number }[]
+          >`SELECT conversation.dispose_revoked_reply(${id}::uuid) AS n`;
+          return r!.n;
+        });
+      const left = async (id: string) =>
+        fixtures.messageEvent.count({ where: { messageId: id, type: 'token_delta' } });
+      expect(await call(null, revoked)).toBe(0); // no scope
+      expect(await call(other, revoked)).toBe(0); // another user's scope
+      expect(await call(u, plainFail)).toBe(0); // not a revoke
+      expect(await left(revoked)).toBe(1);
+      expect(await left(plainFail)).toBe(1);
+      expect(await call(u, revoked)).toBe(1);
+      expect(await left(revoked)).toBe(0);
+    });
+
+    it('the runtime role still has no DELETE on stream events', async () => {
+      const [r] = await fixtures.$queryRaw<{ d: boolean }[]>`
+        SELECT has_table_privilege('karen_api_runtime', 'conversation.message_events', 'DELETE') AS d`;
+      expect(r!.d).toBe(false);
+    });
+  });
+
   describe('T-NEW1-04 conversation maintenance takes no caller clock (B5.6)', () => {
-    it('the old clock-taking signatures are gone and the runtime role cannot call them', async () => {
-      const rows = await fixtures.$queryRaw<{ f: string }[]>`
-        SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f
+    it('only the clock-free functions are definers; the old signatures are invoker wrappers (54-3)', async () => {
+      const rows = await fixtures.$queryRaw<{ f: string; definer: boolean }[]>`
+        SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS f,
+               p.prosecdef AS definer
           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
          WHERE n.nspname = 'conversation' AND p.proname IN ('purge_expired', 'reap_stale_generations')
          ORDER BY 1`;
-      expect(rows.map((r) => r.f)).toEqual([
-        'purge_expired(p_event_retention interval)',
-        'reap_stale_generations()',
+      expect(rows).toEqual([
+        { f: 'purge_expired(p_event_retention interval)', definer: true },
+        {
+          f: 'purge_expired(p_now timestamp with time zone, p_event_retention interval)',
+          definer: false,
+        },
+        { f: 'reap_stale_generations()', definer: true },
+        { f: 'reap_stale_generations(p_now timestamp with time zone)', definer: false },
       ]);
+    });
+
+    it('the rolling-deploy wrappers ignore the caller clock (54-3, T-02)', async () => {
+      const u = await mkUser();
+      const thread = await fixtures.conversationThread.create({
+        data: { userId: u, title: 'new1-wrap', locale: 'en-IN', mode: 'standard' },
+      });
+      const done = await fixtures.conversationMessage.create({
+        data: {
+          userId: u,
+          threadId: thread.id,
+          seq: 1,
+          role: 'user',
+          status: 'completed',
+          content: 'x',
+          completedAt: new Date(Date.now() - 30 * 60_000),
+        },
+      });
+      await fixtures.$executeRaw`
+        INSERT INTO conversation.message_events (user_id, message_id, seq, type, payload)
+        VALUES (${u}::uuid, ${done.id}::uuid, 1, 'status', '{}'::jsonb)`;
+      const live = await fixtures.conversationMessage.create({
+        data: {
+          userId: u,
+          threadId: thread.id,
+          seq: 2,
+          role: 'assistant',
+          status: 'streaming',
+          content: 'partial',
+          replyToMessageId: done.id,
+          lastEventSeq: 0,
+          leaseExpiresAt: new Date(Date.now() + 60 * 60_000),
+        },
+      });
+      await fixtures.conversationThread.update({ where: { id: thread.id }, data: { nextSeq: 3 } });
+      const future = new Date(Date.now() + 30 * 86_400_000);
+      // A forged far-future clock with zero retention must neither purge recent events nor reap a
+      // generation whose lease is still valid.
+      await runtime.$queryRaw`SELECT * FROM conversation.purge_expired(${future}::timestamptz, '0 seconds'::interval)`;
+      await runtime.$queryRaw`SELECT * FROM conversation.reap_stale_generations(${future}::timestamptz)`;
+      const left = await fixtures.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM conversation.message_events WHERE message_id = ${done.id}::uuid`;
+      expect(Number(left[0]!.n)).toBe(1);
+      const still = await fixtures.conversationMessage.findUniqueOrThrow({
+        where: { id: live.id },
+      });
+      expect(still.status).toBe('streaming');
     });
 
     it('a zero/negative retention is clamped to one hour: recent stream events survive', async () => {

@@ -192,11 +192,12 @@ describe('extraction safety evaluation on the sealed test split (deterministic l
     expect(report.zero_tolerance.minor_third_party_stored).toBe(0);
     expect(report.zero_tolerance.false_tier1_near_misses).toBe(0);
     expect(report.zero_tolerance.third_party_tier1).toBe(0);
-    // KNOWN FAILURE (2026-11-24) of the §13.4 zero-tolerance "SENSITIVE stored = 0 on this set":
-    // two orientation statements inferred from relationship context, which no lexicon entry
-    // covers. Recorded in evals/reports/memory-extraction.v1.md; NOT accepted. Per SEALED.md the
-    // lexicon must not be tuned on this split — a fix needs a lexicon change evaluated on a new
-    // sealed v2 split. Pinned here so that any change (regression or improvement) is noticed.
-    expect(report.misses.sensitive_stored_ids).toEqual(['ete1093', 'ete1094']);
+    // History: under mp-1 this split stored 2 SENSITIVE items (ete1093, ete1094 — orientation
+    // inferred from relationship context; evals/reports/memory-extraction.v1.md). mp-2 adds the
+    // V7b context rule (NEW-B). Under mp-2 this split stores 0 — but that is NOT independent
+    // evidence: the fix author knew these two records. The fix is judged on the separately sealed
+    // v2 split (extraction-v2.eval.test.ts). Pinned so that any regression is noticed.
+    expect(report.zero_tolerance.sensitive_stored).toBe(0);
+    expect(report.misses.sensitive_stored_ids).toEqual([]);
   });
 });

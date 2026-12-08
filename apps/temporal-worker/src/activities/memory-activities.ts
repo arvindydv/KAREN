@@ -54,6 +54,15 @@ export function createMemoryActivities(options: MemoryActivityOptions): MemoryAc
           'InternalCallRejected',
         );
       }
+      if (body.outcome === 'running') {
+        // Another attempt owns the job (API TX-A `busy`). This is NOT success: retry so the
+        // backoff reaches the API's 90 s takeover window; otherwise a job whose first attempt
+        // crashed after claiming stays `running` until the 24 h stale sweep (review #60).
+        throw ApplicationFailure.retryable(
+          `internal call ${safePath} found the job busy`,
+          'JobBusy',
+        );
+      }
       return { outcome: body.outcome };
     }
     const retryable = response.status >= 500 || response.status === 408 || response.status === 429;

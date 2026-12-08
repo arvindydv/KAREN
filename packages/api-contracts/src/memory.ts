@@ -150,6 +150,8 @@ export const clearMemoryRequestSchema = z
     z.object({ scope: z.literal('all') }).strict(),
     z.object({ scope: z.literal('kind'), kind: memoryKindSchema }).strict(),
     z.object({ scope: z.literal('conversation'), conversation_id: z.uuid() }).strict(),
+    /** Only PAUSED memories (suspended by a MEMORY_STORAGE revoke); active ones are kept (T-06). */
+    z.object({ scope: z.literal('suspended') }).strict(),
   ])
   .meta({ id: 'ClearMemoryRequest' });
 export type ClearMemoryRequest = z.infer<typeof clearMemoryRequestSchema>;

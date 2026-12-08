@@ -16,7 +16,10 @@ export const MEMORY_RETRY: RetryPolicy = {
   initialInterval: '5 seconds',
   backoffCoefficient: 2,
   maximumInterval: '5 minutes',
-  maximumAttempts: 5,
+  // 6 attempts: backoffs 5+10+20+40+80 s = 155 s, which outlasts the API's 90 s takeover window,
+  // so a `JobBusy` retry after a crashed first attempt is guaranteed to reach takeover (5 attempts
+  // = 75 s did not).
+  maximumAttempts: 6,
   nonRetryableErrorTypes: ['InternalCallRejected', 'ConfigError'],
 };
 

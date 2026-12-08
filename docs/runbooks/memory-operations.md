@@ -40,20 +40,41 @@ Re-running a job: the workflow id is `memory-extract:<source_message_id>` (REJEC
 closed execution is never re-run under the same id by design; a job that failed twice surfaces to
 the user as "Couldn't save — try again" rather than being retried silently (arch §8.5).
 
-## 4. Manual consent-grant fixes (L-07)
+## 4. Manual consent-grant fixes (L-07, corrected by T-17 / 62-4)
 
-The suspension trigger refuses unscoped status changes of a `MEMORY_STORAGE` grant (no silent 0-row
-suspension). An operator fix must set the user scope in the same transaction:
+**Use the product path:** `PUT /v1/me/consents/MEMORY_STORAGE`, as the user or through a support
+flow acting for them. It bumps `version`, writes the hash-chained, MAC-signed consent receipt and
+suspends memories. **A receipt cannot be produced in SQL** because its MAC key
+(`CONSENT_RECEIPT_KEY`) exists only in the API.
+
+Raw SQL is for an **emergency revoke only**, for example a legal order when the API is unavailable.
+It leaves a **receipt gap**: record that gap in the incident log, and create the receipt through the
+product path as soon as the API is available. The suspension trigger refuses unscoped status
+changes, so the scope must be set in the same transaction. The statement must bump `version` for
+optimistic concurrency, and must write a content-free audit event:
 
 ```sql
 BEGIN;
 SELECT set_config('karen.user_id', '<user uuid>', true);
-UPDATE consent.consent_grants SET status = 'REVOKED', revoked_at = now()
- WHERE user_id = '<user uuid>' AND purpose = 'MEMORY_STORAGE';
+UPDATE consent.consent_grants
+   SET status = 'REVOKED', revoked_at = now(), version = version + 1
+ WHERE user_id = '<user uuid>' AND purpose = 'MEMORY_STORAGE' AND status = 'ACTIVE';
+INSERT INTO audit.audit_events (actor_type, actor_ref, action, subject_type, subject_id, outcome,
+                                reason_code, metadata)
+VALUES ('STAFF', '<operator staff ref>', 'consent.revoked.operator', 'consent_grant',
+        '<user uuid>', 'SUCCESS', '<incident id>',
+        jsonb_build_object('purpose', 'MEMORY_STORAGE', 'receipt', 'pending_product_path'));
 COMMIT;
 ```
 
-Prefer the product path (`PUT /v1/me/consents/MEMORY_STORAGE`) which also writes the receipt.
+Verified locally on 2026-11-24 (T-17, on a scratch user with no memories):
+
+- the grant ended `REVOKED` with `version` 0 → 1;
+- one audit row was written;
+- without the `set_config` line, the trigger refuses the update ("memory consent change must run
+  in the owner's scope").
+
+Suspension of the user's memories by that trigger is covered by the T-API-06 integration tests.
 
 ## 5. Maintenance sweep
 
@@ -70,7 +91,7 @@ No parameter can shorten the grace floor or retention (H5; constants changed onl
 
 If erasure or export fails with "no deletion request" / 404 on a non-superuser-owned database, the
 `20261124100000_new1_definer_lookups` migration is missing: run `prisma migrate deploy` then
-`roles.sql` (runbook `database-migrations.md` steps 8–9) and re-run the workflow step (the data-rights
+`grants.sql` as the migration role (runbook `database-migrations.md` steps 8–9) and re-run the workflow step (the data-rights
 workflows retry). Verify with `infra/database/verify/rds-verification.sql` (R-30…R-33).
 
 ## 7. Backup / point-in-time restore — re-applying deletions (OD-13) — DRAFT, NOT APPROVED

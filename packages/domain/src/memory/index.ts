@@ -15,6 +15,8 @@ export * from './normalise.js';
 export * from './lexicons.js';
 export * from './secrets.js';
 export * from './policy.js';
+export * from './inference.js';
+export * from './risk-net.js';
 export * from './validation.js';
 export * from './scoring.js';
 export * from './limits.js';

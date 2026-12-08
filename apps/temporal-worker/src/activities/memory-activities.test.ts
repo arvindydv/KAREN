@@ -1,5 +1,6 @@
 import { ApplicationFailure } from '@temporalio/common';
 import { describe, expect, it } from 'vitest';
+import { MEMORY_RETRY } from '../workflows/memory.workflow.js';
 import { MEMORY_HTTP_TIMEOUT_MS, createMemoryActivities } from './memory-activities.js';
 
 const JOB = '3f2b6f6e-6d4c-4b7a-9a52-2a8b1c7d9e10';
@@ -63,6 +64,28 @@ describe('memory activities (signed worker → API calls)', () => {
     await expect(weird.runMemoryExtraction(JOB)).rejects.toMatchObject({
       type: 'InternalCallRejected',
     });
+  });
+
+  it('a busy job (outcome running) is a RETRYABLE failure, not success (review #60)', async () => {
+    const busy = createMemoryActivities({
+      apiBaseUrl: 'http://a',
+      secret: 'x'.repeat(40),
+      fetchImpl: api(200, { outcome: 'running' }),
+    });
+    const e = await busy.runMemoryExtraction(JOB).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ApplicationFailure);
+    expect((e as ApplicationFailure).type).toBe('JobBusy');
+    expect((e as ApplicationFailure).nonRetryable).toBe(false);
+    expect(MEMORY_RETRY.nonRetryableErrorTypes).not.toContain('JobBusy');
+  });
+
+  it('the retry backoff outlasts the API 90 s takeover window', () => {
+    const initial = 5;
+    const coeff = MEMORY_RETRY.backoffCoefficient ?? 2;
+    let total = 0;
+    for (let i = 0; i < (MEMORY_RETRY.maximumAttempts ?? 1) - 1; i++) total += initial * coeff ** i;
+    expect(MEMORY_RETRY.initialInterval).toBe('5 seconds');
+    expect(total).toBeGreaterThan(90);
   });
 
   it('SR-WF-06 the HTTP timeout stays below the 90 s activity timeout', () => {

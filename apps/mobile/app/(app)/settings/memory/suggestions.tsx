@@ -26,6 +26,8 @@ const REASON: Record<string, string> = {
   conflict: 'Different from a memory you already have',
   ask_before_saving: 'You asked KAREN to check before saving',
   restore_conflict: 'From before you turned memory off — conflicts with a newer memory',
+  confirm_sensitive:
+    'This may be personal — saved only if you confirm. KAREN never keeps health, religion, caste or similar details',
 };
 
 /** Suggestions inbox (tier 2, D7): confirm (optionally corrected) or dismiss. */

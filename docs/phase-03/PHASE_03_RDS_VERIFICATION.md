@@ -16,8 +16,9 @@
 2. `vector` created by the master user (`rds_superuser`). `pg_trgm` is **not** created (APP-3 open).
 3. A dedicated migration role: `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB`, owner of
    the database; **not** the master user and **not** a member of `rds_superuser`.
-4. `prisma migrate deploy` run as that role; then `roles.sql` applied by the master user (it
-   contains `CREATE/ALTER ROLE`); an API login `IN ROLE karen_api_runtime`.
+4. `roles.sql` (role DDL only) applied by the master user; `prisma migrate deploy` then
+   `grants.sql` run **as the migration role** (54-2: only the owner can grant on its objects); an
+   API login `IN ROLE karen_api_runtime`.
 
 ## Run
 

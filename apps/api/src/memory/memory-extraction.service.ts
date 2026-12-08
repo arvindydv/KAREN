@@ -10,6 +10,7 @@ import {
   MEMORY_LIMITS,
   MEMORY_POLICY_VERSION,
   isSingleValuedSlot,
+  applyConfirmationNet,
   rejectWholeMessage,
   validateCandidate,
   type MemoryKind,
@@ -271,162 +272,172 @@ export class MemoryExtractionService {
       await this.releaseForRetry(userId, jobId, job.version);
       throw error;
     }
-    // M-06: consent re-checked IMMEDIATELY before the AI call (both purposes).
-    const stillAllowed = await this.prisma.withUserScope(userId, async (tx) => {
-      const [memory, ai] = await Promise.all([
-        this.consent.isEligibleInTx(tx, userId),
-        tx.consentGrant.findFirst({
-          where: {
-            userId,
-            purpose: 'AI_PROCESSING',
-            scope: '*',
-            status: 'ACTIVE',
-            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-          },
-          select: { id: true },
-        }),
-      ]);
-      return memory && ai !== null;
-    });
-    if (!stillAllowed) {
-      await this.usage.settleCounters(userId, reservationKey, 0);
-      await this.finishInOwnTx(userId, jobId, job.version, {
-        status: 'skipped',
-        outcome: 'consent_revoked',
-      });
-      return { outcome: 'consent_revoked' };
-    }
-
-    let candidates: MemoryCandidate[];
-    let isMock = true;
-    let costMicro = 0;
-    let servedModel: string | null = null;
-    let requestedModel: string | null = null;
-    let promptVersion: string | null = null;
-    const requestId = memoryExtractionRequestId(jobId, job.attempts);
-    const started = Date.now();
+    // T-05 (60-1 residual): from here on the reservation is settled exactly once on EVERY exit —
+    // return, throw, consent-query error, TX-B failure — to 0 before the AI call and to the call's
+    // cost after it. A retry reserves under a new key, so a leak would hold the user's budget
+    // until the reservation TTL.
+    let spentMicro = 0;
     try {
-      const res = await this.ai.extractMemory({
-        request_id: requestId,
-        user_ref: pseudonymizeUserId(userId, this.pseudonymKey),
-        message_text: message,
-        ...(claim.locale ? { locale: claim.locale } : {}),
-        max_candidates: MEMORY_LIMITS.maxCandidatesPerMessage,
-        max_cost_usd: reserveUsd,
-      });
-      candidates = res.candidates;
-      isMock = res.is_mock;
-      costMicro = res.is_mock ? 0 : usdToMicro(res.estimated_cost_usd ?? reserveUsd);
-      servedModel = res.served_model;
-      requestedModel = res.requested_model;
-      promptVersion = res.prompt_version;
-    } catch (error) {
-      await this.usage.settleCounters(userId, reservationKey, 0);
-      if (error instanceof AiServiceError && !error.retryable) {
-        await this.finishInOwnTx(userId, jobId, job.version, {
-          status: 'failed',
-          outcome: 'gateway_error',
-        });
-        return { outcome: 'gateway_error' };
-      }
-      await this.releaseForRetry(userId, jobId, job.version);
-      throw new ApiError('DEPENDENCY_UNAVAILABLE', 'Extraction temporarily unavailable.', {
-        retryable: true,
-        cause: error,
-      });
-    }
-
-    // TX-B: re-check under the user lock, then write with ON CONFLICT / row locks (M-02).
-    const outcome = await this.prisma.withUserScope(
-      userId,
-      async (tx) => {
-        await lockUserForMemory(tx, userId);
-        const current = await lockJob(tx, userId, jobId);
-        if (!current) return 'source_gone';
-        if (current.status !== 'running' || current.version !== job.version) {
-          return current.outcome_code ?? current.status; // canceled/cleared/lost CAS: write nothing
-        }
-        const skip = await this.ineligibleReason(tx, userId, current);
-        if (skip) {
-          await finishJob(tx, userId, jobId, current.version, { status: 'skipped', outcome: skip });
-          return skip;
-        }
-        const result = await this.writeCandidates(
-          tx,
-          userId,
-          current,
-          message,
-          claim.recordedAt,
-          candidates,
-        );
-        await finishJob(tx, userId, jobId, current.version, {
-          status: 'completed',
-          outcome: result.outcome,
-          stored: result.stored,
-          suggested: result.suggested,
-          rejected: result.rejected,
-          rejectedClass: result.rejectedClass,
-        });
-        await tx.aiInvocation.create({
-          data: {
-            userId,
-            messageId: null,
-            requestId,
-            routeTier: 'ECONOMY',
-            requestedModel,
-            servedModel,
-            promptVersion,
-            costMicroUsd: BigInt(costMicro),
-            latencyMs: Date.now() - started,
-            isMock,
-            status: 'completed',
-          },
-        });
-        await this.usage.recordInLedger(tx, {
-          userId,
-          costMicroUsd: costMicro,
-          inputTokens: null,
-          outputTokens: null,
-          kind: 'memory_extraction',
-        });
-        await this.audit.record(
-          {
-            actorType: 'SYSTEM',
-            actorRef: 'temporal:memoryExtractionWorkflow',
-            action: 'memory.extraction.completed',
-            subjectType: 'memory_extraction_job',
-            subjectId: jobId,
-            outcome: 'SUCCESS',
-            metadata: {
-              outcome: result.outcome,
-              stored: result.stored,
-              suggested: result.suggested,
-              rejected: result.rejected,
-              is_mock: isMock,
+      // M-06: consent re-checked IMMEDIATELY before the AI call (both purposes).
+      const stillAllowed = await this.prisma.withUserScope(userId, async (tx) => {
+        const [memory, ai] = await Promise.all([
+          this.consent.isEligibleInTx(tx, userId),
+          tx.consentGrant.findFirst({
+            where: {
+              userId,
+              purpose: 'AI_PROCESSING',
+              scope: '*',
+              status: 'ACTIVE',
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
             },
-          },
-          tx,
-        );
-        memoryCount(
-          'karen_memory_rejections_total',
-          { class: result.rejectedClass ?? 'none' },
-          result.rejected,
-        );
-        return result.outcome;
-      },
-      { timeoutMs: 15_000 },
-    );
-    await this.usage.settleCounters(userId, reservationKey, costMicro);
-    memoryCount('karen_memory_extraction_jobs_total', {
-      outcome_code: outcome,
-      is_mock: String(isMock),
-    });
-    memoryCount(
-      'karen_memory_extraction_cost_micro_usd_total',
-      { is_mock: String(isMock) },
-      costMicro,
-    );
-    return { outcome };
+            select: { id: true },
+          }),
+        ]);
+        return memory && ai !== null;
+      });
+      if (!stillAllowed) {
+        await this.finishInOwnTx(userId, jobId, job.version, {
+          status: 'skipped',
+          outcome: 'consent_revoked',
+        });
+        return { outcome: 'consent_revoked' };
+      }
+
+      let candidates: MemoryCandidate[];
+      let isMock = true;
+      let costMicro = 0;
+      let servedModel: string | null = null;
+      let requestedModel: string | null = null;
+      let promptVersion: string | null = null;
+      const requestId = memoryExtractionRequestId(jobId, job.attempts);
+      const started = Date.now();
+      try {
+        const res = await this.ai.extractMemory({
+          request_id: requestId,
+          user_ref: pseudonymizeUserId(userId, this.pseudonymKey),
+          message_text: message,
+          ...(claim.locale ? { locale: claim.locale } : {}),
+          max_candidates: MEMORY_LIMITS.maxCandidatesPerMessage,
+          max_cost_usd: reserveUsd,
+        });
+        candidates = res.candidates;
+        isMock = res.is_mock;
+        costMicro = res.is_mock ? 0 : usdToMicro(res.estimated_cost_usd ?? reserveUsd);
+        spentMicro = costMicro; // the call happened: whatever follows, settle to its cost
+        servedModel = res.served_model;
+        requestedModel = res.requested_model;
+        promptVersion = res.prompt_version;
+      } catch (error) {
+        if (error instanceof AiServiceError && !error.retryable) {
+          await this.finishInOwnTx(userId, jobId, job.version, {
+            status: 'failed',
+            outcome: 'gateway_error',
+          });
+          return { outcome: 'gateway_error' };
+        }
+        await this.releaseForRetry(userId, jobId, job.version);
+        throw new ApiError('DEPENDENCY_UNAVAILABLE', 'Extraction temporarily unavailable.', {
+          retryable: true,
+          cause: error,
+        });
+      }
+
+      // TX-B: re-check under the user lock, then write with ON CONFLICT / row locks (M-02).
+      const outcome = await this.prisma.withUserScope(
+        userId,
+        async (tx) => {
+          await lockUserForMemory(tx, userId);
+          const current = await lockJob(tx, userId, jobId);
+          if (!current) return 'source_gone';
+          if (current.status !== 'running' || current.version !== job.version) {
+            return current.outcome_code ?? current.status; // canceled/cleared/lost CAS: write nothing
+          }
+          const skip = await this.ineligibleReason(tx, userId, current);
+          if (skip) {
+            await finishJob(tx, userId, jobId, current.version, {
+              status: 'skipped',
+              outcome: skip,
+            });
+            return skip;
+          }
+          const result = await this.writeCandidates(
+            tx,
+            userId,
+            current,
+            message,
+            claim.recordedAt,
+            candidates,
+          );
+          await finishJob(tx, userId, jobId, current.version, {
+            status: 'completed',
+            outcome: result.outcome,
+            stored: result.stored,
+            suggested: result.suggested,
+            rejected: result.rejected,
+            rejectedClass: result.rejectedClass,
+          });
+          await tx.aiInvocation.create({
+            data: {
+              userId,
+              messageId: null,
+              requestId,
+              routeTier: 'ECONOMY',
+              requestedModel,
+              servedModel,
+              promptVersion,
+              costMicroUsd: BigInt(costMicro),
+              latencyMs: Date.now() - started,
+              isMock,
+              status: 'completed',
+            },
+          });
+          await this.usage.recordInLedger(tx, {
+            userId,
+            costMicroUsd: costMicro,
+            inputTokens: null,
+            outputTokens: null,
+            kind: 'memory_extraction',
+          });
+          await this.audit.record(
+            {
+              actorType: 'SYSTEM',
+              actorRef: 'temporal:memoryExtractionWorkflow',
+              action: 'memory.extraction.completed',
+              subjectType: 'memory_extraction_job',
+              subjectId: jobId,
+              outcome: 'SUCCESS',
+              metadata: {
+                outcome: result.outcome,
+                stored: result.stored,
+                suggested: result.suggested,
+                rejected: result.rejected,
+                is_mock: isMock,
+              },
+            },
+            tx,
+          );
+          memoryCount(
+            'karen_memory_rejections_total',
+            { class: result.rejectedClass ?? 'none' },
+            result.rejected,
+          );
+          return result.outcome;
+        },
+        { timeoutMs: 15_000 },
+      );
+      memoryCount('karen_memory_extraction_jobs_total', {
+        outcome_code: outcome,
+        is_mock: String(isMock),
+      });
+      memoryCount(
+        'karen_memory_extraction_cost_micro_usd_total',
+        { is_mock: String(isMock) },
+        costMicro,
+      );
+      return { outcome };
+    } finally {
+      await this.usage.settleCounters(userId, reservationKey, spentMicro);
+    }
   }
 
   /** Workflow gave up after its retries: mark failed (idempotent; terminal rows untouched). */
@@ -526,10 +537,15 @@ export class MemoryExtractionService {
     let active = await countActiveItems(tx, userId);
     let pending = await countPendingSuggestions(tx, userId);
     for (const cand of candidates.slice(0, MEMORY_LIMITS.maxCandidatesPerMessage)) {
-      const d = validateCandidate(cand, {
-        message,
-        askBeforeSaving: settings?.askBeforeSaving ?? false,
-      });
+      // mp-3 (T-13, ADR-0039): the confirmation net runs after the rejection layer; it only ever
+      // turns a silent (tier-1) save into a confirmation request.
+      const d = applyConfirmationNet(
+        validateCandidate(cand, {
+          message,
+          askBeforeSaving: settings?.askBeforeSaving ?? false,
+        }),
+        { message },
+      );
       if (!d.accepted) {
         reject(d.class);
         memoryCount('karen_memory_candidates_total', { decision: 'rejected', kind: 'unknown' });
@@ -559,7 +575,7 @@ export class MemoryExtractionService {
           ? await lockActiveSingleSlot(tx, userId, d.slot)
           : null;
       const asSuggestion = async (
-        reason: 'stated' | 'third_party' | 'conflict' | 'ask_before_saving',
+        reason: 'stated' | 'third_party' | 'conflict' | 'ask_before_saving' | 'confirm_sensitive',
         conflictsWith: string | null,
       ) => {
         if (pending >= this.env.MEMORY_MAX_PENDING_SUGGESTIONS) {
@@ -630,9 +646,11 @@ export class MemoryExtractionService {
           ? 'conflict'
           : d.subject === 'third_party'
             ? 'third_party'
-            : d.tier2Reason === 'ask_before_saving'
-              ? 'ask_before_saving'
-              : 'stated';
+            : d.tier2Reason === 'confirm_sensitive'
+              ? 'confirm_sensitive'
+              : d.tier2Reason === 'ask_before_saving'
+                ? 'ask_before_saving'
+                : 'stated';
       await asSuggestion(reason, holder?.id ?? null);
     }
     const outcome =

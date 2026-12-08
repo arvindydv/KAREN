@@ -26364,7 +26364,8 @@
                               "third_party",
                               "conflict",
                               "ask_before_saving",
-                              "restore_conflict"
+                              "restore_conflict",
+                              "confirm_sensitive"
                             ]
                           },
                           "conflicts_with_item_id": {
@@ -28624,6 +28625,21 @@
                       "conversation_id"
                     ],
                     "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "scope": {
+                        "type": "string",
+                        "enum": [
+                          "suspended"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "scope"
+                    ],
+                    "additionalProperties": false
                   }
                 ]
               }
@@ -29710,7 +29726,8 @@
                               "third_party",
                               "conflict",
                               "ask_before_saving",
-                              "restore_conflict"
+                              "restore_conflict",
+                              "confirm_sensitive"
                             ]
                           },
                           "conflicts_with_item_id": {
