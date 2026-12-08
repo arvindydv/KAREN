@@ -11,6 +11,8 @@ import {
   WORKFLOW_STARTER,
 } from '../src/infrastructure/temporal/workflow-starter.js';
 import { ApiError } from '../src/common/api-error.js';
+import { MemoryConsentService } from '../src/memory/memory-consent.js';
+import { MemoryExtractionService } from '../src/memory/memory-extraction.service.js';
 import { MemoryMaintenanceService } from '../src/memory/memory-maintenance.service.js';
 import { UsageLimitsService } from '../src/usage/usage-limits.service.js';
 import { defaultExtract, startAiStub, type AiStub } from './ai-stub.js';
@@ -354,6 +356,50 @@ describe('memory extraction pipeline (M5b, integration)', () => {
     }
     expect(stub.extractRequests.length).toBe(before);
     expect(await items(s.userId)).toEqual([]);
+  });
+
+  it('T-05: the usage reservation is settled exactly once when an attempt crashes after reserving', async () => {
+    const usage = app.get(UsageLimitsService, { strict: false });
+    const extraction = app.get<unknown, { writeCandidates: (...a: unknown[]) => Promise<unknown> }>(
+      MemoryExtractionService,
+      { strict: false },
+    );
+    const consentSvc = app.get(MemoryConsentService, { strict: false });
+    const settled: [string, number][] = [];
+    const originalSettle = usage.settleCounters.bind(usage);
+    usage.settleCounters = async (userId, key, micro) => {
+      settled.push([key, micro]);
+      return originalSettle(userId, key, micro);
+    };
+    const originalEligible = consentSvc.isEligibleInTx.bind(consentSvc);
+    const originalWrite = extraction.writeCandidates.bind(extraction);
+    try {
+      // (1) the pre-call consent query fails (before the AI call) → settled to 0.
+      const s1 = await account('t05-consent-err');
+      const { job: j1 } = await say(s1, await conversation(s1), 'remember I like jamun');
+      let eligibilityCalls = 0;
+      consentSvc.isEligibleInTx = (...a: Parameters<typeof originalEligible>) =>
+        // TX-A's eligibility check passes; the pre-call re-check (after reserving) fails.
+        ++eligibilityCalls === 1
+          ? originalEligible(...a)
+          : Promise.reject(new Error('simulated database outage'));
+      await run(j1!.id).expect((r) => expect(r.status).toBeGreaterThanOrEqual(500));
+      consentSvc.isEligibleInTx = originalEligible;
+      expect(settled.filter(([k]) => k === `memx:${j1!.id}:1`)).toEqual([[`memx:${j1!.id}:1`, 0]]);
+
+      // (2) TX-B fails AFTER the AI call → settled once, to the call's cost (0 for the mock).
+      const s2 = await account('t05-txb-err');
+      const { job: j2 } = await say(s2, await conversation(s2), 'remember I like chikoo');
+      const calls = stub.extractRequests.length;
+      extraction.writeCandidates = () => Promise.reject(new Error('simulated TX-B failure'));
+      await run(j2!.id).expect((r) => expect(r.status).toBeGreaterThanOrEqual(500));
+      expect(stub.extractRequests.length).toBe(calls + 1);
+      expect(settled.filter(([k]) => k === `memx:${j2!.id}:1`)).toEqual([[`memx:${j2!.id}:1`, 0]]);
+    } finally {
+      usage.settleCounters = originalSettle;
+      consentSvc.isEligibleInTx = originalEligible;
+      extraction.writeCandidates = originalWrite;
+    }
   });
 
   it('T-RACE-04 / T-RACE-05 / T-RACE-10: thread deleted → 404; switch off → thread_off; clear → cleared', async () => {

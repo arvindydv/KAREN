@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { LinkRow, ListCard, ToggleRow } from '../../components/primitives';
 import { describeError } from '../../lib/api-error';
+import { reportError } from '../../lib/error-reporting';
 import { useChatActions } from '../../lib/chat-queries';
 import { useMemoryActions, useMemoryActivity } from '../../lib/memory-queries';
 import { useTheme } from '../../theme/theme';
@@ -81,7 +82,34 @@ export function ChatMemoryChips({
   const activity = useMemoryActivity(conversation.id, enabled, since);
   const memory = useMemoryActions();
   const [undone, setUndone] = useState<Set<string>>(new Set());
+  // Item ids already undone, so a retry after a partial failure skips them (their version is gone).
+  const [undoneItems, setUndoneItems] = useState<Set<string>>(new Set());
+  const [undoing, setUndoing] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+
+  /** Undo EVERY item the save produced ("Saved N memories"), one call each, in order. */
+  const undoAll = async (e: MemoryActivity['items'][number]) => {
+    if (undoing) return;
+    setUndoing(e.job_id);
+    setProblem(null);
+    let removed = 0;
+    try {
+      for (const item of e.items) {
+        if (undoneItems.has(item.id)) continue;
+        await memory.undo(item.id, item.version);
+        removed += 1;
+        setUndoneItems((s) => new Set(s).add(item.id));
+      }
+      setUndone((s) => new Set(s).add(e.job_id));
+    } catch (err) {
+      // Content-free context only (no memory text, no ids).
+      reportError(err, { op: 'memory_undo' });
+      setProblem(removed > 0 ? MEMORY_COPY.chip.undoPartial : describeError(err));
+    } finally {
+      setUndoing(null);
+    }
+  };
+
   if (!enabled || !activity.data || activity.data.items.length === 0) return null;
   return (
     <View style={{ paddingHorizontal: t.spacing.lg, gap: 6 }}>
@@ -90,14 +118,7 @@ export function ChatMemoryChips({
           key={e.job_id}
           entry={e}
           undone={undone.has(e.job_id)}
-          onUndo={() => {
-            const item = e.items[0];
-            if (!item) return;
-            void memory
-              .undo(item.id, item.version)
-              .then(() => setUndone((s) => new Set(s).add(e.job_id)))
-              .catch((err: unknown) => setProblem(describeError(err)));
-          }}
+          onUndo={() => void undoAll(e)}
           onView={() => {
             const item = e.items[0];
             if (item) router.push(`/settings/memory/${item.id}`);
@@ -128,7 +149,7 @@ function Chip({
     entry.status === 'pending' || entry.status === 'running'
       ? MEMORY_COPY.chip.saving
       : undone
-        ? 'Removed from memory'
+        ? MEMORY_COPY.chip.undone
         : entry.stored_count > 0
           ? MEMORY_COPY.chip.saved(entry.stored_count)
           : entry.suggested_count > 0
@@ -168,7 +189,7 @@ function Chip({
       }}
     >
       <Text style={{ color: t.colors.textPrimary, flexShrink: 1 }}>{text}</Text>
-      {entry.stored_count > 0 && !undone && entry.status === 'completed'
+      {entry.stored_count > 0 && entry.items.length > 0 && !undone && entry.status === 'completed'
         ? [action(MEMORY_COPY.chip.undo, onUndo), action(MEMORY_COPY.chip.view, onView)]
         : null}
       {entry.suggested_count > 0 && entry.stored_count === 0

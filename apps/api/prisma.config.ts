@@ -3,7 +3,8 @@
 //
 // The CLI (migrate/diff/seed) connects as the MIGRATION role that owns the schema
 // (MIGRATION_DATABASE_URL). The running API connects as a non-owner runtime role
-// (DATABASE_URL) that is subject to row-level security — see infra/database/roles.sql.
+// (DATABASE_URL) that is subject to row-level security — see infra/database/roles.sql (roles)
+// and grants.sql (grants, applied by the migration role).
 // DATABASE_URL is accepted as a fallback for single-role setups (CI migrate step).
 import { existsSync } from 'node:fs';
 import { defineConfig } from 'prisma/config';

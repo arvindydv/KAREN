@@ -371,6 +371,23 @@ describe('memory API (M3, integration)', () => {
     });
   });
 
+  describe('T-RACE single-valued slot (review of #56)', () => {
+    it('concurrent first writes of one single-valued slot: one 201, the rest 409 — never a 500', async () => {
+      const s = await user('m3-race-single');
+      const texts = ['I live in Pune', 'I live in Delhi', 'I live in Indore', 'I live in Goa'];
+      const res = await Promise.all(
+        texts.map((text) => create(s, { kind: 'fact', slot: 'home_city', text })),
+      );
+      const statuses = res.map((r) => r.status).sort();
+      expect(statuses).toEqual([201, 409, 409, 409]);
+      expect(
+        await owner.memoryItem.count({
+          where: { userId: s.userId, slot: 'home_city', status: 'active' },
+        }),
+      ).toBe(1);
+    });
+  });
+
   // ── T-API-04 list / search / filter / pagination ────────────────────────────────────────
   describe('T-API-04 list and search', () => {
     it('paginates, filters and searches in English, Hindi and Hinglish', async () => {
@@ -499,6 +516,30 @@ describe('memory API (M3, integration)', () => {
 
   // ── T-API-06 suspension, re-grant, restore (D6, §3.3) ───────────────────────────────────
   describe('T-API-06 restore', () => {
+    it('T-06: clear scope `suspended` deletes only paused memories; active ones and suggestions stay', async () => {
+      const s = await user('t06-suspended');
+      const paused = await create(s, pref('I like appam')).expect(201);
+      await decide(s, 'MEMORY_STORAGE', 'revoke');
+      await decide(s, 'MEMORY_STORAGE', 'grant');
+      const active = await create(s, pref('I like puttu')).expect(201);
+      expect((await get(s, paused.body.id as string).expect(200)).body.status).toBe('suspended');
+      const k = key();
+      const r = await clear(s, { scope: 'suspended' }, k).expect(200);
+      expect(r.body).toEqual({
+        items_deleted: 1,
+        suggestions_deleted: 0,
+        pending_saves_canceled: 0,
+      });
+      expect((await clear(s, { scope: 'suspended' }, k).expect(200)).body).toEqual(r.body); // replay
+      await get(s, paused.body.id as string).expect(404);
+      expect((await get(s, active.body.id as string).expect(200)).body.status).toBe('active');
+      const audit = await owner.auditEvent.findFirstOrThrow({
+        where: { action: 'memory.cleared', actorRef: s.userId },
+        orderBy: { occurredAt: 'desc' },
+      });
+      expect(audit.metadata).toMatchObject({ scope: 'suspended', items_deleted: 1 });
+    });
+
     it('revoke suspends; re-grant restores nothing; restore is explicit and idempotent', async () => {
       const s = await user('m3-restore');
       const a = await create(s, pref('I like idiyappam')).expect(201);
@@ -880,6 +921,11 @@ describe('memory API (M3, integration)', () => {
     await owner.$executeRaw`
       INSERT INTO memory.access_events (user_id, item_id, reply_message_id, rank, reason, expires_at)
       VALUES (${s.userId}::uuid, ${saved}::uuid, ${t.replyMessageId}::uuid, 1, 'lexical', now() + interval '1 day')`;
+    // 56-4 / T-06: a revision past its expiry but not yet purged is still held, so it is exported.
+    await owner.memoryItemRevision.updateMany({
+      where: { itemId: a.body.id as string },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
     const ex = await h.http().get('/v1/memory/export').set('authorization', s.auth).expect(200);
     expect(ex.body.items).toHaveLength(2);
     type ExportItem = { id: string; revisions: unknown; provenance: unknown };

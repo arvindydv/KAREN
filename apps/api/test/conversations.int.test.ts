@@ -503,6 +503,13 @@ describe('conversations (integration)', () => {
         code: 'CANCELED',
       });
       expect(streamedText(sse)).toBe(c2.body.content);
+      // T-05 AC3 (unchanged rule, now asserted): a cancelled live answer that already produced text
+      // is billed the reserved worst case (the upstream may have billed it); no text → nothing.
+      const inv = await owner.aiInvocation.findFirstOrThrow({ where: { messageId: mid } });
+      expect(inv.status).toBe('canceled');
+      expect(inv.costMicroUsd).toBe(
+        (c2.body.content as string).length > 0 ? BigInt(Math.round(0.1 * 1_000_000)) : 0n,
+      );
       // Cancel of a user message is not a thing.
       await h
         .http()

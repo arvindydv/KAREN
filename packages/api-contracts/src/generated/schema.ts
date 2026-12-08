@@ -14624,6 +14624,10 @@ export interface operations {
               scope: 'conversation';
               /** Format: uuid */
               conversation_id: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'suspended';
             };
       };
     };

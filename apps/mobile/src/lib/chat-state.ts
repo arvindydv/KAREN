@@ -50,6 +50,9 @@ export function applyChatEvent(state: LiveMessage, event: ChatStreamEvent): Live
       return {
         ...next,
         status: event.status,
+        // `failed` means the server kept no text (e.g. AI_PROCESSING revoked mid-reply: the
+        // generated text is disposed, OD-03 b) — drop what was shown live as well.
+        content: event.status === 'failed' ? '' : next.content,
         error: { code: event.code, message: event.message, retryable: event.retryable },
         done: true,
       };

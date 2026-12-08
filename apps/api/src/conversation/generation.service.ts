@@ -35,8 +35,13 @@ export interface GenerationJob {
   reservationKey: string;
 }
 
-/** `consent_revoked`: AI_PROCESSING was revoked while the answer streamed (M4a, owner 2026-11-24). */
-type AbortReason = 'canceled' | 'timeout' | 'shutdown' | 'error' | 'consent_revoked';
+/**
+ * `consent_revoked`: AI_PROCESSING was revoked while the answer streamed (M4a, owner 2026-11-24).
+ * `consent_check_failed`: the mid-reply re-check itself could not run (DB error) — fail closed
+ * (57-2, T-04).
+ */
+type AbortReason =
+  'canceled' | 'timeout' | 'shutdown' | 'error' | 'consent_revoked' | 'consent_check_failed';
 
 const consentRequiredFailure = (): Failure => ({
   ...mapAiFailure('CONSENT_REQUIRED', false),
@@ -68,7 +73,14 @@ interface RunState {
   lastWrite: number;
   /** Memories sent with this reply (ids stay in the API), for access events at finalize. */
   memorySent: SentMemory[];
+  /** A consent re-check is running (they never overlap; T-04). */
+  consentCheckInFlight: boolean;
 }
+
+/** True once AI_PROCESSING was found revoked mid-reply: generated text is disposed (OD-03 b). */
+const consentRevoked = (state: RunState): boolean =>
+  state.controller.signal.aborted &&
+  (state.controller.signal.reason as AbortReason) === 'consent_revoked';
 
 /**
  * Runs assistant generations (ADR-0022). One runner per assistant message, in the API process
@@ -202,14 +214,29 @@ export class GenerationService implements OnModuleInit, OnApplicationShutdown {
   /**
    * Mid-reply re-check (owner instruction 2026-11-24, amends OD-03): if AI_PROCESSING was revoked
    * while the answer streams, stop consuming the stream, cancel the upstream request and end the
-   * message CONSENT_REQUIRED. Runs on every API instance for its own runners (no single-instance
-   * abort), so the residual window is at most CHAT_CONSENT_RECHECK_SECONDS.
+   * message CONSENT_REQUIRED with every generated character disposed (OD-03 b, T-04). Runs on
+   * every API instance for its own runners, on its OWN timer — not through the stream-write
+   * queue, so a write backlog cannot delay it (57-1). The residual window is about one
+   * CHAT_CONSENT_RECHECK_SECONDS interval plus one query. A check that cannot run fails closed
+   * with its own label (57-2).
    */
   private async recheckConsent(state: RunState): Promise<void> {
-    const ok = await this.prisma.withUserScope(state.job.userId, (tx) =>
-      this.hasAiConsent(tx, state.job.userId),
-    );
-    if (!ok) state.controller.abort('consent_revoked' satisfies AbortReason);
+    if (state.consentCheckInFlight || state.controller.signal.aborted) return;
+    state.consentCheckInFlight = true;
+    try {
+      const ok = await this.prisma.withUserScope(state.job.userId, (tx) =>
+        this.hasAiConsent(tx, state.job.userId),
+      );
+      if (!ok) state.controller.abort('consent_revoked' satisfies AbortReason);
+    } catch (error) {
+      this.logger.error(
+        { err: error, message_id: state.job.messageId },
+        'Consent re-check failed; stopping the answer (fail closed)',
+      );
+      state.controller.abort('consent_check_failed' satisfies AbortReason);
+    } finally {
+      state.consentCheckInFlight = false;
+    }
   }
 
   private async run(job: GenerationJob, controller: AbortController): Promise<void> {
@@ -239,6 +266,7 @@ export class GenerationService implements OnModuleInit, OnApplicationShutdown {
       flushTimer: null,
       lastWrite: Date.now(),
       memorySent: [],
+      consentCheckInFlight: false,
     };
     const context = buildContextWindow(loaded.history as ContextMessage[], {
       maxMessages: this.env.CHAT_CONTEXT_MAX_MESSAGES,
@@ -253,7 +281,7 @@ export class GenerationService implements OnModuleInit, OnApplicationShutdown {
       Math.max(1_000, (this.env.CHAT_GENERATION_LEASE_SECONDS * 1000) / 3),
     );
     const consentTimer = setInterval(
-      () => this.enqueue(state, () => this.recheckConsent(state)),
+      () => void this.recheckConsent(state),
       this.env.CHAT_CONSENT_RECHECK_SECONDS * 1000,
     );
 
@@ -336,6 +364,11 @@ export class GenerationService implements OnModuleInit, OnApplicationShutdown {
         failure = null;
       } else if (error instanceof ConsentRevokedBeforeCall || reason === 'consent_revoked') {
         failure = consentRequiredFailure();
+      } else if (reason === 'consent_check_failed') {
+        failure = {
+          ...mapAiFailure('GENERATION_INTERRUPTED', true),
+          aiCode: 'CONSENT_CHECK_FAILED',
+        };
       } else if (reason === 'canceled') {
         failure = {
           code: 'CANCELED',
@@ -403,6 +436,7 @@ export class GenerationService implements OnModuleInit, OnApplicationShutdown {
     if (state.flushTimer) return;
     const flush = () => {
       state.flushTimer = null;
+      if (consentRevoked(state)) state.pending = ''; // never send text after a revoke (OD-03 b)
       if (!state.pending) return;
       const text = state.pending;
       state.pending = '';
@@ -499,6 +533,14 @@ export class GenerationService implements OnModuleInit, OnApplicationShutdown {
     failure: Failure | null,
   ): Promise<number> {
     await state.chain.catch(() => undefined);
+    // OD-03 b (T-04): AI_PROCESSING revoked mid-reply → dispose of every generated character: no
+    // text is kept on the message, its token events are deleted in the terminal transaction, the
+    // reply ends `failed` (so no memory extraction is enqueued, Q10) and nothing is charged.
+    const dispose = consentRevoked(state);
+    if (dispose) {
+      state.content = '';
+      state.pending = '';
+    }
     // Text still buffered when the stream ended goes out as a final delta in the SAME
     // transaction as the terminal event, so live readers and replays both receive it.
     const tail: DistributiveOmit<ChatStreamEvent, 'seq'>[] = state.pending
@@ -532,6 +574,10 @@ export class GenerationService implements OnModuleInit, OnApplicationShutdown {
             : 0;
     let memoryOutcome: FinalizeMemoryOutcome | null = null;
     const record = async (tx: TransactionClient) => {
+      if (dispose) {
+        // Narrow definer (20261125120000): only this user's reply that ended CONSENT_REQUIRED.
+        await tx.$queryRaw`SELECT conversation.dispose_revoked_reply(${state.job.messageId}::uuid)`;
+      }
       await this.recordInvocation(tx, state, status, done, completed ? null : f, cost);
       await this.usage.recordInLedger(tx, {
         userId: state.job.userId,

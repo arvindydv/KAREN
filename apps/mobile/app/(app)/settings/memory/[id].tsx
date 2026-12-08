@@ -20,7 +20,11 @@ import { ScreenHeader } from '../../../../src/components/screen-header';
 import { KIND_LABEL, MEMORY_COPY } from '../../../../src/features/memory/copy';
 import { describeError } from '../../../../src/lib/api-error';
 import { formatDate } from '../../../../src/lib/format';
-import { useMemoryActions, useMemoryItem } from '../../../../src/lib/memory-queries';
+import {
+  useMemoryActions,
+  useMemoryItem,
+  useMemoryStatus,
+} from '../../../../src/lib/memory-queries';
 
 /** One memory: provenance, correct, pin, restore, delete (arch §3.6, §4.5). */
 export default function MemoryDetailScreen() {
@@ -54,6 +58,8 @@ export function provenanceText(m: MemoryItem): string {
 function MemoryDetail({ item }: { item: MemoryItem }) {
   const router = useRouter();
   const actions = useMemoryActions();
+  // Same rule as the list screen: restoring needs consent to be `eligible` (server-reported).
+  const canRestore = useMemoryStatus().data?.consent === 'eligible';
   const [text, setText] = useState(item.text);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,6 +111,8 @@ function MemoryDetail({ item }: { item: MemoryItem }) {
           <PrimaryButton
             label={MEMORY_COPY.restore}
             busy={busy}
+            disabled={!canRestore}
+            hint={!canRestore ? MEMORY_COPY.consentOffDetail : undefined}
             onPress={() => void act(() => actions.restore([item.id]))}
           />
         </View>
