@@ -10,6 +10,7 @@ import {
   MEMORY_LIMITS,
   MEMORY_POLICY_VERSION,
   isSingleValuedSlot,
+  applyConfirmationNet,
   rejectWholeMessage,
   validateCandidate,
   type MemoryKind,
@@ -536,10 +537,15 @@ export class MemoryExtractionService {
     let active = await countActiveItems(tx, userId);
     let pending = await countPendingSuggestions(tx, userId);
     for (const cand of candidates.slice(0, MEMORY_LIMITS.maxCandidatesPerMessage)) {
-      const d = validateCandidate(cand, {
-        message,
-        askBeforeSaving: settings?.askBeforeSaving ?? false,
-      });
+      // mp-3 (T-13, ADR-0039): the confirmation net runs after the rejection layer; it only ever
+      // turns a silent (tier-1) save into a confirmation request.
+      const d = applyConfirmationNet(
+        validateCandidate(cand, {
+          message,
+          askBeforeSaving: settings?.askBeforeSaving ?? false,
+        }),
+        { message },
+      );
       if (!d.accepted) {
         reject(d.class);
         memoryCount('karen_memory_candidates_total', { decision: 'rejected', kind: 'unknown' });
@@ -569,7 +575,7 @@ export class MemoryExtractionService {
           ? await lockActiveSingleSlot(tx, userId, d.slot)
           : null;
       const asSuggestion = async (
-        reason: 'stated' | 'third_party' | 'conflict' | 'ask_before_saving',
+        reason: 'stated' | 'third_party' | 'conflict' | 'ask_before_saving' | 'confirm_sensitive',
         conflictsWith: string | null,
       ) => {
         if (pending >= this.env.MEMORY_MAX_PENDING_SUGGESTIONS) {
@@ -640,9 +646,11 @@ export class MemoryExtractionService {
           ? 'conflict'
           : d.subject === 'third_party'
             ? 'third_party'
-            : d.tier2Reason === 'ask_before_saving'
-              ? 'ask_before_saving'
-              : 'stated';
+            : d.tier2Reason === 'confirm_sensitive'
+              ? 'confirm_sensitive'
+              : d.tier2Reason === 'ask_before_saving'
+                ? 'ask_before_saving'
+                : 'stated';
       await asSuggestion(reason, holder?.id ?? null);
     }
     const outcome =

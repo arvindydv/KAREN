@@ -4,6 +4,7 @@ import {
   memoryValueKeyMaterial,
   tokenizeForSearch,
   type MemoryKind,
+  type MemorySuggestionReason,
 } from '@karen/domain/memory';
 import { Prisma } from '../generated/prisma/client.js';
 import type { TransactionClient } from '../infrastructure/database/prisma.service.js';
@@ -181,7 +182,7 @@ export async function listItemIds(
 
 export interface NewSuggestion extends ItemContent {
   userId: string;
-  reason: 'stated' | 'third_party' | 'conflict' | 'ask_before_saving' | 'restore_conflict';
+  reason: MemorySuggestionReason;
   conflictsWithItemId: string | null;
   sourceMessageId: string | null;
   sourceThreadId: string | null;

@@ -13616,7 +13616,12 @@ export interface operations {
               text: string;
               /** @enum {string} */
               reason:
-                'stated' | 'third_party' | 'conflict' | 'ask_before_saving' | 'restore_conflict';
+                | 'stated'
+                | 'third_party'
+                | 'conflict'
+                | 'ask_before_saving'
+                | 'restore_conflict'
+                | 'confirm_sensitive';
               /** Format: uuid */
               conflicts_with_item_id: string | null;
               /** Format: uuid */
@@ -15131,7 +15136,12 @@ export interface operations {
               text: string;
               /** @enum {string} */
               reason:
-                'stated' | 'third_party' | 'conflict' | 'ask_before_saving' | 'restore_conflict';
+                | 'stated'
+                | 'third_party'
+                | 'conflict'
+                | 'ask_before_saving'
+                | 'restore_conflict'
+                | 'confirm_sensitive';
               /** Format: uuid */
               conflicts_with_item_id: string | null;
               /** Format: uuid */
