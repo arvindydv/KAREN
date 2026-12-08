@@ -106,6 +106,33 @@ describe('chat state', () => {
     expect(s.error?.code).toBe('GENERATION_INTERRUPTED');
   });
 
+  it('drops live text when the reply ends failed (server disposed it, OD-03 b)', () => {
+    let s = liveFromMessage(message({ status: 'streaming', last_event_seq: 1 }));
+    s = applyChatEvent(s, { seq: 2, type: 'token_delta', text: 'partial answer' });
+    expect(s.content).toBe('partial answer');
+    s = applyChatEvent(s, {
+      seq: 3,
+      type: 'error',
+      status: 'failed',
+      code: 'CONSENT_REQUIRED',
+      message: 'AI assistance is turned off.',
+      retryable: false,
+    });
+    expect(s).toMatchObject({ status: 'failed', content: '', done: true });
+    // An incomplete reply keeps its text.
+    let t = liveFromMessage(message({ status: 'streaming', last_event_seq: 1 }));
+    t = applyChatEvent(t, { seq: 2, type: 'token_delta', text: 'kept' });
+    t = applyChatEvent(t, {
+      seq: 3,
+      type: 'error',
+      status: 'incomplete',
+      code: 'GENERATION_TIMEOUT',
+      message: 'Timed out.',
+      retryable: true,
+    });
+    expect(t.content).toBe('kept');
+  });
+
   it('only accepts snapshots at least as new as the live view', () => {
     const live = { ...liveFromMessage(message()), lastSeq: 5, content: 'newer' };
     expect(mergeSnapshot(live, message({ last_event_seq: 3, content: 'old' }))).toBe(live);

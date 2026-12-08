@@ -21,8 +21,9 @@ import {
  *   2. extensions created by the superuser first (on RDS: the rds_superuser master user);
  *   3. `prisma migrate deploy` run AS the non-superuser role, so it owns every object and every
  *      SECURITY DEFINER function runs with its (RLS-subject) privileges;
- *   4. `infra/database/roles.sql` applied by the operator (superuser here; it contains
- *      CREATE/ALTER ROLE, which the migration role must not be able to do).
+ *   4. `infra/database/roles.sql` (role DDL) applied by the operator (superuser here), and
+ *      `infra/database/grants.sql` applied by the NON-superuser, NOCREATEROLE migration role
+ *      itself — the deployed split (54-2, T-01): only the owner can grant on its objects.
  *
  * The suite then runs with the API on the least-privilege runtime role; test fixtures use a
  * superuser connection to the same database (they seed/inspect rows directly, as in the normal
@@ -68,5 +69,8 @@ export default async function setup(): Promise<void> {
     MIGRATION_DATABASE_URL: NONSUPER_OWNER_MIGRATION_URL,
   };
   execFileSync('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], { env, stdio: 'pipe' });
-  execFileSync('node', ['scripts/db-roles.mjs', fixtureUrl], { env, stdio: 'pipe' });
+  execFileSync('node', ['scripts/db-roles.mjs', fixtureUrl, NONSUPER_OWNER_MIGRATION_URL], {
+    env,
+    stdio: 'pipe',
+  });
 }

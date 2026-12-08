@@ -15,6 +15,8 @@ import {
   ToggleRow,
 } from '../components/primitives';
 import { ApiRequestError, describeError, isDenied, unwrap } from '../lib/api-error';
+import { reportError } from '../lib/error-reporting';
+import { useMemoryStatus } from '../lib/memory-queries';
 import {
   idempotencyKey,
   ifMatch,
@@ -47,6 +49,11 @@ export function ConsentToggles({
   const catalog = usePurposes();
   const mine = useMyConsents();
   const notices = useNotices();
+  // Phase 03: only used to decide whether the memory revoke dialog applies. Deliberately NOT part
+  // of the loading/error gate below — consent choices must work even if memory status is down; an
+  // unknown flag is treated as OFF (the pre-Phase 03 revoke, no memory dialog).
+  const memoryStatus = useMemoryStatus();
+  const memoryFeature = memoryStatus.data?.feature_enabled === true;
   const [busy, setBusy] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ purpose: string; message: string } | null>(null);
 
@@ -70,12 +77,14 @@ export function ConsentToggles({
   const items = catalog.data.items.filter((p) => !only || only.includes(p.purpose));
   const titleOf = (p: string) => catalog.data.items.find((i) => i.purpose === p)?.title ?? p;
 
-  const decide = async (purpose: string, next: boolean) => {
-    if (!notice) return;
+  /** Sends one decision. Resolves `true` only when the server accepted it. */
+  const decide = async (purpose: string, next: boolean): Promise<boolean> => {
+    if (!notice) return false;
     const current = states.get(purpose as never);
     const decision = next ? 'grant' : current?.decision === 'granted' ? 'revoke' : 'deny';
     setBusy(purpose);
     setRowError(null);
+    let ok = false;
     try {
       await unwrap(
         api.PUT('/v1/me/consents/{purpose}', {
@@ -89,24 +98,30 @@ export function ConsentToggles({
           body: { decision, notice_version: notice.version, source },
         }),
       );
+      ok = true;
     } catch (err) {
+      // Content-free context only (purpose codes are not personal data).
+      reportError(err, { op: 'consent_decision', purpose, decision });
       setRowError({ purpose, message: describeError(err) });
-      if (!(err instanceof ApiRequestError && err.code === 'PRECONDITION_FAILED')) return;
+      if (!(err instanceof ApiRequestError && err.code === 'PRECONDITION_FAILED')) return false;
     } finally {
       setBusy(null);
     }
     // Success (or stale version): reload, because revocations can cascade to dependants.
     await invalidate(qk.consents, qk.consentHistory);
+    return ok;
   };
 
   /**
    * Phase 03 (D6): turning off "Remember things about me" — directly, or via the AI_PROCESSING
    * cascade — offers "also delete my memories now" (default: keep them paused). The delete is a
-   * second call that needs no consent; if it fails the memories stay suspended (safe) and the
-   * user is told where to delete them.
+   * second call that needs no consent, made ONLY after the revoke succeeded (a failed revoke never
+   * deletes anything); if it fails the memories stay suspended (safe) and the user is told where to
+   * delete them. With the server memory flag off this is the pre-Phase 03 revoke (no dialog).
    */
   const requestDecision = (purpose: string, next: boolean) => {
     const revokesMemory =
+      memoryFeature &&
       !next &&
       (purpose === 'MEMORY_STORAGE' || (purpose === 'AI_PROCESSING' && granted('MEMORY_STORAGE')));
     if (!revokesMemory) {
@@ -115,8 +130,8 @@ export function ConsentToggles({
     }
     confirmMemoryRevoke((deleteNow) => {
       void (async () => {
-        await decide(purpose, next);
-        if (!deleteNow) return;
+        const revoked = await decide(purpose, next);
+        if (!revoked || !deleteNow) return;
         try {
           await unwrap(
             api.POST('/v1/memory/clear', {
@@ -124,7 +139,8 @@ export function ConsentToggles({
               body: { scope: 'all' },
             }),
           );
-        } catch {
+        } catch (err) {
+          reportError(err, { op: 'memory_clear_after_revoke', purpose });
           setRowError({ purpose, message: MEMORY_COPY.revokeDeleteFailed });
         }
       })();

@@ -82,14 +82,14 @@ describe('memoryExtractionWorkflow (Temporal time-skipping test server)', () => 
     expect(api.stepsFor(jobId)).toEqual(['run', 'run', 'run']);
   });
 
-  it('T-WF-03 gives up after 5 attempts and abandons (idempotent API step)', async () => {
+  it('T-WF-03 gives up after 6 attempts (outlasting the 90 s takeover window) and abandons', async () => {
     const jobId = randomUUID();
     api.script(
       jobId,
       Array.from({ length: 10 }, () => 'retryable' as const),
     );
     expect(await start(jobId)).toBe('abandoned');
-    expect(api.stepsFor(jobId)).toEqual(['run', 'run', 'run', 'run', 'run', 'abandon']);
+    expect(api.stepsFor(jobId)).toEqual(['run', 'run', 'run', 'run', 'run', 'run', 'abandon']);
   });
 
   it('T-WF-04 a non-retryable rejection is not retried; the job is abandoned', async () => {

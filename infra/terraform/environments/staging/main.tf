@@ -61,7 +61,7 @@ locals {
     "provider-worker/PROVIDER_WEBHOOK_SECRETS" = {
       description = "JSON map of provider -> webhook signing secret"
     }
-    # Only the API has PostgreSQL access (least privilege; infra/database/roles.sql). This is the
+    # Only the API has PostgreSQL access (least privilege; infra/database/grants.sql). This is the
     # NON-OWNER runtime role (karen_api_runtime member); the migration role's URL is held by
     # operators and never injected into a service.
     "api/DATABASE_URL" = { description = "Postgres URL for the api DB role (sslmode=verify-full)" }

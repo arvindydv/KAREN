@@ -87,6 +87,12 @@ export async function lockActiveSingleSlot(
   excludeId: string | null = null,
 ): Promise<{ id: string; pinned: boolean; edited: boolean } | null> {
   if (!isSingleValuedSlot(slot)) return null;
+  // `FOR UPDATE` below locks nothing when the slot is still empty, and memory writers hold the
+  // user row only `FOR SHARE`, so two first writers of one slot both saw "empty" and the second
+  // insert hit `items_single_slot` as a raw unique violation (500) — review of #56. A
+  // transaction-scoped advisory lock on (user, slot) serialises single-slot writers; the second
+  // now sees the first's row and gets the normal 409 / supersede path. Released at commit.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`memory-slot:${userId}:${slot}`}, 0))`;
   const rows = await tx.$queryRaw<{ id: string; pinned: boolean; edited: boolean }[]>`
     SELECT id, pinned, edited_at IS NOT NULL AS edited FROM memory.items
      WHERE user_id = ${userId}::uuid AND slot = ${slot} AND status = 'active'
