@@ -32,3 +32,10 @@ overrides:
   # 8.23.1 (2026-11-27) and 7.5.14 (2026-11-12) satisfy the policy.
   'ws@>=8.0.0 <8.23.0': '8.23.1'
   'ws@>=7.0.0 <7.5.14': '7.5.14'
+  # GHSA-cf2h-pxjq-68xw (high), GHSA-hqmv-qgp3-jx75, GHSA-c859-jr93-m5j4, GHSA-3924-r96c-gp9w via
+  # @fastify/static / @sentry -> glob 14 -> minimatch 11.0.x. 11.0.10 (2026-11-30) satisfies the policy.
+  'minimatch@>=11.0.0 <11.0.10': '11.0.10'
+  # GHSA-w73w-hhm4-q25p via expo tooling. 1.4.4 (2026-11-23) satisfies the policy.
+  'node-forge@<1.4.4': '1.4.4'
+  # GHSA-6jpm-p5cq-9q44 via metro/next. 5.51.3 (2026-11-20) satisfies the policy.
+  'terser@>=5.0.0 <5.51.3': '5.51.3'
