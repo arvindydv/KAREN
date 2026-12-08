@@ -10,3 +10,22 @@ reason = "Only reachable via mobile test tooling (jest reporters pulled in by ex
 id = "GHSA-g3hv-75wg-m249" # minimatch globparts amplification DoS (moderate)
 ignoreUntil = 2027-01-31
 reason = "Only reachable via developer/CI tooling with trusted input (Expo CLI @expo/fingerprint, ESLint in apps/admin, Jest/istanbul); not shipped in server images or the app bundle. Re-reviewed 2026-11-20 (pnpm audit --prod: 0 findings)."
+
+# Added 2026-12-08 (owner-approved). glob 7/10/13 and minimatch 9/10 are only reached through
+# Jest (peer chain expo-router -> @testing-library/react-native -> jest); the fixes need
+# glob 14 / minimatch 11, a major upgrade inside Jest internals. Server and runtime paths use
+# glob 14.0.6 and minimatch 11.0.10 (pnpm-workspace.yaml overrides).
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g" # glob absolute ignore pattern bypass with braces in root/cwd (moderate)
+ignoreUntil = 2027-01-31
+reason = "Only reachable via mobile test tooling (Jest reporters/config/istanbul); trusted input; not in any server runtime or app bundle. Revisit on Jest/Expo SDK upgrade."
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c" # glob ignore patterns lack braceExpandMax (moderate)
+ignoreUntil = 2027-01-31
+reason = "Only reachable via mobile test tooling (Jest reporters/config/istanbul); trusted input; not in any server runtime or app bundle. Revisit on Jest/Expo SDK upgrade."
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4" # minimatch.escape() output mismatch (moderate)
+ignoreUntil = 2027-01-31
+reason = "minimatch 11 is overridden to 11.0.10 (fixed). Remaining 9.x/10.x copies are only reachable via Jest/istanbul test tooling with trusted input. Revisit on Jest/Expo SDK upgrade."
