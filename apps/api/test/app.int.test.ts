@@ -297,7 +297,7 @@ describe('rate limiting (ADR-0013)', () => {
     const app = await start({ API_SENSITIVE_RATE_LIMIT_PER_MINUTE: '2' });
     try {
       await request(app.getHttpServer()).get('/health/ready').expect(200);
-      const secret = testEnv().INTERNAL_SERVICE_HMAC_SECRET as string;
+      const secret = testEnv().INTERNAL_HMAC_SECRET_WEB as string;
       const bff = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.9`;
       const userIp = () =>
         `203.0.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;

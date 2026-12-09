@@ -1,5 +1,5 @@
 import { INTERNAL_CALLER_HEADER, INTERNAL_SIGNATURE_HEADER } from '@karen/ai-model-contracts';
-import { INTERNAL_MEMORY_PATHS } from '@karen/domain';
+import { INTERNAL_CALLERS, INTERNAL_MEMORY_PATHS } from '@karen/domain';
 import { internalRequestSigningString, signTimestamped } from '@karen/domain/node';
 import { ApplicationFailure } from '@temporalio/common';
 import type { MemoryActivities } from './types.js';
@@ -26,7 +26,7 @@ export function createMemoryActivities(options: MemoryActivityOptions): MemoryAc
   async function call(path: string): Promise<{ outcome: string }> {
     if (!options.secret) {
       throw ApplicationFailure.nonRetryable(
-        'INTERNAL_SERVICE_HMAC_SECRET is not configured',
+        'INTERNAL_HMAC_SECRET_TEMPORAL_WORKER is not configured',
         'ConfigError',
       );
     }
@@ -39,7 +39,7 @@ export function createMemoryActivities(options: MemoryActivityOptions): MemoryAc
       method: 'POST',
       headers: {
         [INTERNAL_SIGNATURE_HEADER]: signature,
-        [INTERNAL_CALLER_HEADER]: 'karen-temporal-worker',
+        [INTERNAL_CALLER_HEADER]: INTERNAL_CALLERS.temporalWorker,
       },
       signal: AbortSignal.timeout(
         Math.min(options.timeoutMs ?? MEMORY_HTTP_TIMEOUT_MS, MEMORY_HTTP_TIMEOUT_MS),

@@ -4,17 +4,29 @@ Each service reads **its own** `apps/<service>/.env` locally (`pnpm setup:env` c
 
 ## Shared
 
-| Variable                                  | Services                       | L               | P             | S       | Notes                                                                             |
-| ----------------------------------------- | ------------------------------ | --------------- | ------------- | ------- | --------------------------------------------------------------------------------- |
-| `APP_ENV`                                 | all                            | default `local` | ✓             |         | `local\|test\|dev\|staging\|production`; **must be explicit** in container images |
-| `KAREN_DEPLOYED_ARTIFACT`                 | all (baked into images)        |                 | set by image  |         | `true` ⇒ missing `APP_ENV` fails startup (ADR-0013)                               |
-| `INTERNAL_SERVICE_HMAC_SECRET_PREVIOUS`   | ai-service (verifier)          |                 | rotation only | ✓       | also accepted during key rotation (runbook)                                       |
-| `LOG_LEVEL`                               | all                            |                 |               |         | default `info`                                                                    |
-| `INTERNAL_SERVICE_HMAC_SECRET`            | api, ai-service, voice-agent   | optional        | ✓ (≥32 chars) | ✓       | ADR-0007                                                                          |
-| `LOG_PSEUDONYMIZATION_KEY`                | api (+ accepted by ai-service) | optional        | ✓             | ✓       | HMAC key for `user_ref`                                                           |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`             | all                            | optional        | recommended   |         | absent → tracing off                                                              |
-| `OTEL_SERVICE_NAME`                       | python services                |                 |               |         | defaults per service                                                              |
-| `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | TS services, python            | optional        | recommended   | ✓ (DSN) | absent → off                                                                      |
+| Variable                                  | Services                       | L               | P            | S       | Notes                                                                             |
+| ----------------------------------------- | ------------------------------ | --------------- | ------------ | ------- | --------------------------------------------------------------------------------- |
+| `APP_ENV`                                 | all                            | default `local` | ✓            |         | `local\|test\|dev\|staging\|production`; **must be explicit** in container images |
+| `KAREN_DEPLOYED_ARTIFACT`                 | all (baked into images)        |                 | set by image |         | `true` ⇒ missing `APP_ENV` fails startup (ADR-0013)                               |
+| `LOG_LEVEL`                               | all                            |                 |              |         | default `info`                                                                    |
+| `LOG_PSEUDONYMIZATION_KEY`                | api (+ accepted by ai-service) | optional        | ✓            | ✓       | HMAC key for `user_ref`                                                           |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`             | all                            | optional        | recommended  |         | absent → tracing off                                                              |
+| `OTEL_SERVICE_NAME`                       | python services                |                 |              |         | defaults per service                                                              |
+| `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | TS services, python            | optional        | recommended  | ✓ (DSN) | absent → off                                                                      |
+
+## Internal service auth (ADR-0007, per-caller keys ADR-0038)
+
+Each caller signs with **its own** key; each verifier holds only the keys of the callers it accepts and enforces a per-route caller allow-list (deny by default). Values: ≥ 32 random chars, all distinct (checked at boot). The caller and its verifier(s) read the same variable name. Never `NEXT_PUBLIC_*`/`EXPO_PUBLIC_*`.
+
+| Variable                                                     | Signer (caller) | Verifiers                      | L        | P                           | S   | Notes                                                                                                                                                            |
+| ------------------------------------------------------------ | --------------- | ------------------------------ | -------- | --------------------------- | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INTERNAL_HMAC_SECRET_API`                                   | api             | ai-service (`/internal/*`)     | optional | ✓ (api, ai-service)         | ✓   | caller `karen-api`; the only caller ai-service accepts                                                                                                           |
+| `INTERNAL_HMAC_SECRET_TEMPORAL_WORKER`                       | temporal-worker | api (data-rights, memory jobs) | optional | ✓ (api, worker)             | ✓   | caller `karen-temporal-worker`; the only caller of the API's `/internal/v1/*` routes                                                                             |
+| `INTERNAL_HMAC_SECRET_WEB`                                   | web BFF         | api (forwarded client IP only) | optional | ✓ (web); api: recommended   | ✓   | without it at the api, web users share the BFF's rate-limit bucket (boot warning)                                                                                |
+| `INTERNAL_HMAC_SECRET_ADMIN`                                 | admin BFF       | api (forwarded client IP only) | optional | ✓ (admin); api: recommended | ✓   | as above for admin                                                                                                                                               |
+| `INTERNAL_HMAC_SECRET_<CALLER>_PREVIOUS`                     | —               | the verifiers above            |          | rotation only               | ✓   | also accepted during a rotation window (docs/security/internal-service-auth.md)                                                                                  |
+| `INTERNAL_SERVICE_HMAC_SECRET` (+ `_PREVIOUS` in ai-service) | **legacy**, all | all                            | optional | migration only              | ✓   | local/test: fallback for a caller without its own key. Deployed: honoured only with the flag below                                                               |
+| `INTERNAL_HMAC_ALLOW_LEGACY_SHARED`                          | all             | all                            |          | default `false`             |     | `true` = migration window: legacy key accepted in addition to per-caller keys; deployed boot logs a warning. Terraform sets `true` until step 5 of the migration |
 
 ## api
 
@@ -97,12 +109,12 @@ Postgres `karen` / `karen_local_only` — a fixed, local-only credential bound t
 
 ## Web and admin BFF (server-only — never `NEXT_PUBLIC_*`)
 
-| Variable                                 | App         | Local default           | Deployed                    | Notes                                                                                 |
-| ---------------------------------------- | ----------- | ----------------------- | --------------------------- | ------------------------------------------------------------------------------------- |
-| `API_INTERNAL_BASE_URL`                  | web, admin  | `http://localhost:4100` | API service address         | the BFF is the only thing that talks to the API                                       |
-| `APP_ENV`                                | web, admin  | `local`                 | required                    | only `local`/`test` allow plain-http cookie names (`karen_session`, `karen_staff`)    |
-| `WEB_PUBLIC_ORIGIN` / `ADMIN_APP_ORIGIN` | web / admin | request origin          | **required**                | exact origin for the Origin check on state-changing requests                          |
-| `INTERNAL_SERVICE_HMAC_SECRET` (secret)  | web, admin  | unset                   | **required**                | signs the end-user IP forwarded to the API so per-IP limits are per user, not per BFF |
-| `BFF_TRUSTED_PROXY_HOPS`                 | web, admin  | `1`                     | ALB = 1, Cloudflare+ALB = 2 | which `X-Forwarded-For` entry is the client                                           |
+| Variable                                                           | App         | Local default           | Deployed                    | Notes                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------ | ----------- | ----------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `API_INTERNAL_BASE_URL`                                            | web, admin  | `http://localhost:4100` | API service address         | the BFF is the only thing that talks to the API                                                                                                                                                                                 |
+| `APP_ENV`                                                          | web, admin  | `local`                 | required                    | only `local`/`test` allow plain-http cookie names (`karen_session`, `karen_staff`)                                                                                                                                              |
+| `WEB_PUBLIC_ORIGIN` / `ADMIN_APP_ORIGIN`                           | web / admin | request origin          | **required**                | exact origin for the Origin check on state-changing requests                                                                                                                                                                    |
+| `INTERNAL_HMAC_SECRET_WEB` / `INTERNAL_HMAC_SECRET_ADMIN` (secret) | web / admin | unset                   | **required**                | this BFF's own key (ADR-0038); signs the end-user IP forwarded to the API so per-IP limits are per user, not per BFF. Legacy `INTERNAL_SERVICE_HMAC_SECRET` only in local/test or with `INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true` |
+| `BFF_TRUSTED_PROXY_HOPS`                                           | web, admin  | `1`                     | ALB = 1, Cloudflare+ALB = 2 | which `X-Forwarded-For` entry is the client                                                                                                                                                                                     |
 
 `NEXT_PUBLIC_API_BASE_URL` is no longer used by web or admin (the browser never calls the API).

@@ -3,7 +3,13 @@
  * runtime traps SIGINT/SIGTERM, stops polling, lets in-flight tasks finish, then exits.
  */
 import { createRequire } from 'node:module';
-import { TASK_QUEUES } from '@karen/domain';
+import {
+  INTERNAL_CALLERS,
+  TASK_QUEUES,
+  internalAuthConfigFrom,
+  internalAuthWarnings,
+  signingSecret,
+} from '@karen/domain';
 import { createLogger } from '@karen/observability';
 import { initTelemetry } from '@karen/observability/tracing';
 import { NativeConnection, Worker } from '@temporalio/worker';
@@ -19,6 +25,10 @@ const log = createLogger({
   environment: env.APP_ENV,
   level: env.LOG_LEVEL,
 });
+// ADR-0038: sign worker → API calls with the worker's own key (legacy shared key only as permitted).
+const internalAuth = internalAuthConfigFrom(env);
+const workerSigningSecret = signingSecret(internalAuth, INTERNAL_CALLERS.temporalWorker);
+for (const warning of internalAuthWarnings(internalAuth)) log.warn(warning);
 const telemetry = initTelemetry({
   serviceName: 'karen-temporal-worker',
   environment: env.APP_ENV,
@@ -41,11 +51,11 @@ const worker = await Worker.create({
     ...createTaskActivities(),
     ...createDataRightsActivities({
       apiBaseUrl: env.API_INTERNAL_URL,
-      secret: env.INTERNAL_SERVICE_HMAC_SECRET,
+      secret: workerSigningSecret,
     }),
     ...createMemoryActivities({
       apiBaseUrl: env.API_INTERNAL_URL,
-      secret: env.INTERNAL_SERVICE_HMAC_SECRET,
+      secret: workerSigningSecret,
     }),
   },
   maxConcurrentActivityTaskExecutions: env.TEMPORAL_MAX_CONCURRENT_ACTIVITIES,

@@ -117,3 +117,46 @@ run "latest_tag_is_rejected" {
 
   expect_failures = [var.image_tags]
 }
+
+# T-09 / review finding P1-1: the legacy shared HMAC key must fail closed.
+run "legacy_hmac_closed_by_default" {
+  command = plan
+
+  assert {
+    condition     = local.base_env.INTERNAL_HMAC_ALLOW_LEGACY_SHARED == "false"
+    error_message = "The legacy shared-key window must be closed by default."
+  }
+  assert {
+    condition     = alltrue([for svc, s in local.service_secrets : !contains(keys(s), "INTERNAL_SERVICE_HMAC_SECRET")])
+    error_message = "No service may receive the legacy shared key while the window is closed."
+  }
+}
+
+run "legacy_hmac_window_requires_expiry" {
+  command = plan
+
+  variables {
+    internal_hmac_allow_legacy_shared = true
+  }
+
+  expect_failures = [terraform_data.internal_hmac_legacy_window_guard]
+}
+
+run "legacy_hmac_window_never_reaches_non_signers" {
+  command = plan
+
+  variables {
+    internal_hmac_allow_legacy_shared   = true
+    internal_hmac_legacy_window_expires = "2999-01-01T00:00:00Z"
+  }
+
+  assert {
+    condition     = contains(keys(local.service_secrets["api"]), "INTERNAL_SERVICE_HMAC_SECRET")
+    error_message = "During the window the api still needs the legacy key."
+  }
+  assert {
+    condition = alltrue([for svc in ["provider-worker", "voice-agent"] :
+    !contains(keys(local.service_secrets[svc]), "INTERNAL_SERVICE_HMAC_SECRET")])
+    error_message = "provider-worker and voice-agent never sign internal calls and must not hold the legacy key."
+  }
+}

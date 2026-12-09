@@ -12,7 +12,7 @@ import {
 const env = getServerEnv({
   APP_ENV: 'production',
   WEB_PUBLIC_ORIGIN: 'https://app.karen.test',
-  INTERNAL_SERVICE_HMAC_SECRET: 'test-only-internal-hmac-secret-0123456789',
+  INTERNAL_HMAC_SECRET_WEB: 'test-only-internal-hmac-secret-0123456789',
 });
 const ORIGIN = 'https://app.karen.test';
 const DEVICE = '9b2e1c3a-4d5e-4f60-8a7b-1c2d3e4f5a6b';

@@ -15,7 +15,14 @@ from pathlib import Path
 from typing import Annotated, Final, Literal
 from urllib.parse import quote
 
-from pydantic import Field, PrivateAttr, SecretStr, StringConstraints, model_validator
+from pydantic import (
+    Field,
+    PrivateAttr,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from karen_ai.contracts import (
@@ -45,6 +52,11 @@ BASE_TEXT_TIERS: Final[frozenset[RouteTier]] = frozenset({"ECONOMY", "BALANCED",
 FEATURE_TIERS: Final[tuple[RouteTier, ...]] = ("VISION", "EMBEDDING", "RERANKING", "AUDIO")
 SIGNATURE_REQUIRED_ENVS: Final[frozenset[AppEnv]] = frozenset({"dev", "staging", "production"})
 MIN_HMAC_SECRET_LENGTH: Final = 32
+# ADR-0038: internal callers this service accepts → their (current, previous) settings fields.
+# Every /internal/* route is API-only; anything else (incl. the archived voice-agent) is refused.
+INTERNAL_CALLER_SECRETS: Final[dict[str, tuple[str, str]]] = {
+    "karen-api": ("internal_hmac_secret_api", "internal_hmac_secret_api_previous"),
+}
 
 ModelIdSetting = Annotated[str, StringConstraints(pattern=MODEL_ID_PATTERN)] | None
 
@@ -102,10 +114,31 @@ class Settings(BaseSettings):
     # exists and APP-1 is not approved. True refuses startup.
     karen_feature_memory_extraction_live: bool = False
 
+    # Per-caller internal keys (ADR-0038). The only caller of /internal/* is the API
+    # (``x-karen-caller: karen-api``), which signs with INTERNAL_HMAC_SECRET_API; ``_PREVIOUS`` is
+    # also accepted during a rotation window (docs/security/internal-service-auth.md).
+    internal_hmac_secret_api: SecretStr | None = None
+    internal_hmac_secret_api_previous: SecretStr | None = None
+    # LEGACY shared key (ADR-0007): honoured only as a local/test fallback for a caller without
+    # its own key, or anywhere while INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true (migration window;
+    # deployed boots log a warning).
     internal_service_hmac_secret: SecretStr | None = None
-    # Rotation (docs/security/internal-service-auth.md): verifier also accepts this key while
-    # callers move to the new INTERNAL_SERVICE_HMAC_SECRET. Unset outside a rotation window.
     internal_service_hmac_secret_previous: SecretStr | None = None
+    internal_hmac_allow_legacy_shared: bool = False
+
+    @field_validator("internal_hmac_allow_legacy_shared", mode="before")
+    @classmethod
+    def _strict_legacy_flag(cls, value: object) -> object:
+        """Same accepted spellings as the TypeScript services (T-09, review P2-2): true|false|1|0.
+
+        pydantic's bool would also take "yes"/"on"/"t" and any case, so a value that the TS services
+        refuse at boot could silently open the legacy window here.
+        """
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value in {"true", "false", "1", "0"}:
+            return value in {"true", "1"}
+        raise ValueError("INTERNAL_HMAC_ALLOW_LEGACY_SHARED must be true, false, 1 or 0")
 
     # Shared coordination store (ADR-0013): daily AI budget + internal-auth replay cache.
     # Either REDIS_URL (local) or the ECS-style parts injected by Terraform.
@@ -138,7 +171,11 @@ class Settings(BaseSettings):
 
     @property
     def signature_required(self) -> bool:
-        return self.app_env in SIGNATURE_REQUIRED_ENVS or self.internal_service_hmac_secret is not None
+        return (
+            self.app_env in SIGNATURE_REQUIRED_ENVS
+            or self.internal_service_hmac_secret is not None
+            or self.internal_hmac_secret_api is not None
+        )
 
     @property
     def is_deployed(self) -> bool:
@@ -163,10 +200,24 @@ class Settings(BaseSettings):
         return f"{scheme}://{auth}{self.redis_host}:{self.redis_port}"
 
     @property
-    def internal_hmac_secrets(self) -> tuple[str, ...]:
-        """Accepted verification keys: current first, then the previous one during rotation."""
-        keys = [self.internal_service_hmac_secret, self.internal_service_hmac_secret_previous]
-        return tuple(k.get_secret_value() for k in keys if k is not None)
+    def legacy_shared_permitted(self) -> bool:
+        return self.internal_hmac_allow_legacy_shared or not self.is_deployed
+
+    def internal_hmac_keys_for(self, caller: str) -> tuple[str, ...]:
+        """Verification keys for ``caller`` (ADR-0038); empty means reject (deny by default).
+
+        Own keys first (current, then previous), then the legacy shared key(s) when permitted:
+        always while INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true, otherwise only in local/test and only
+        for a caller that has no key of its own. Unknown callers get no keys.
+        """
+        if caller not in INTERNAL_CALLER_SECRETS:
+            return ()
+        own = [getattr(self, field) for field in INTERNAL_CALLER_SECRETS[caller]]
+        keys = [k.get_secret_value() for k in own if k is not None]
+        if self.internal_hmac_allow_legacy_shared or (not self.is_deployed and not keys):
+            legacy = [self.internal_service_hmac_secret, self.internal_service_hmac_secret_previous]
+            keys.extend(k.get_secret_value() for k in legacy if k is not None)
+        return tuple(dict.fromkeys(keys))
 
     @property
     def registry(self) -> ModelRegistry:
@@ -251,21 +302,39 @@ class Settings(BaseSettings):
         return self
 
     def _validate_internal_auth(self) -> None:
-        secret = self.internal_service_hmac_secret
-        if secret is None:
-            if self.internal_service_hmac_secret_previous is not None:
-                raise ValueError(
-                    "INTERNAL_SERVICE_HMAC_SECRET_PREVIOUS requires INTERNAL_SERVICE_HMAC_SECRET"
-                )
-            if self.app_env in SIGNATURE_REQUIRED_ENVS:
-                raise ValueError(f"INTERNAL_SERVICE_HMAC_SECRET is required when APP_ENV={self.app_env}")
-            return
-        for name, value in (
-            ("INTERNAL_SERVICE_HMAC_SECRET", secret),
-            ("INTERNAL_SERVICE_HMAC_SECRET_PREVIOUS", self.internal_service_hmac_secret_previous),
+        named = {
+            "INTERNAL_HMAC_SECRET_API": self.internal_hmac_secret_api,
+            "INTERNAL_HMAC_SECRET_API_PREVIOUS": self.internal_hmac_secret_api_previous,
+            "INTERNAL_SERVICE_HMAC_SECRET": self.internal_service_hmac_secret,
+            "INTERNAL_SERVICE_HMAC_SECRET_PREVIOUS": self.internal_service_hmac_secret_previous,
+        }
+        for current, previous in (
+            ("INTERNAL_HMAC_SECRET_API", "INTERNAL_HMAC_SECRET_API_PREVIOUS"),
+            ("INTERNAL_SERVICE_HMAC_SECRET", "INTERNAL_SERVICE_HMAC_SECRET_PREVIOUS"),
         ):
+            if named[previous] is not None and named[current] is None:
+                raise ValueError(f"{previous} requires {current}")
+        for name, value in named.items():
             if value is not None and len(value.get_secret_value()) < MIN_HMAC_SECRET_LENGTH:
                 raise ValueError(f"{name} must be at least {MIN_HMAC_SECRET_LENGTH} characters")
+        # Isolation is void if the API key reuses the legacy shared value.
+        seen: dict[str, str] = {}
+        for name, value in named.items():
+            if value is None:
+                continue
+            other = seen.setdefault(value.get_secret_value(), name)
+            if other != name:
+                raise ValueError(f"{name} must differ from {other}")
+        if self.app_env in SIGNATURE_REQUIRED_ENVS:
+            legacy_ok = (
+                self.internal_hmac_allow_legacy_shared and self.internal_service_hmac_secret is not None
+            )
+            if self.internal_hmac_secret_api is None and not legacy_ok:
+                raise ValueError(
+                    f"INTERNAL_HMAC_SECRET_API is required when APP_ENV={self.app_env} (or "
+                    "INTERNAL_SERVICE_HMAC_SECRET with INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true during "
+                    "migration, ADR-0038)"
+                )
 
     def _validate_coordination_store(self) -> None:
         if self.redis_url is not None and not self.redis_url.get_secret_value().startswith(

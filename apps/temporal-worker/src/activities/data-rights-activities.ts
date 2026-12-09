@@ -1,5 +1,6 @@
 import { INTERNAL_CALLER_HEADER, INTERNAL_SIGNATURE_HEADER } from '@karen/ai-model-contracts';
 import {
+  INTERNAL_CALLERS,
   type ErasureStepOutcome,
   type ExportExpiryOutcome,
   type ExportStepResult,
@@ -31,7 +32,7 @@ export function createDataRightsActivities(
   async function call<T>(path: string): Promise<T> {
     if (!options.secret) {
       throw ApplicationFailure.nonRetryable(
-        'INTERNAL_SERVICE_HMAC_SECRET is not configured',
+        'INTERNAL_HMAC_SECRET_TEMPORAL_WORKER is not configured',
         'ConfigError',
       );
     }
@@ -44,7 +45,7 @@ export function createDataRightsActivities(
       method: 'POST',
       headers: {
         [INTERNAL_SIGNATURE_HEADER]: signature,
-        [INTERNAL_CALLER_HEADER]: 'karen-temporal-worker',
+        [INTERNAL_CALLER_HEADER]: INTERNAL_CALLERS.temporalWorker,
       },
       signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
     });

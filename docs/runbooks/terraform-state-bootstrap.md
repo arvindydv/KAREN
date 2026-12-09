@@ -146,17 +146,20 @@ terraform init -backend-config=backend.hcl
    aws secretsmanager put-secret-value --secret-id "<arn>" --secret-string file:///dev/stdin
    ```
 
-   | Secret                                                                            | Consumers                                                      | Notes                                            |
-   | --------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------ |
-   | `shared/INTERNAL_SERVICE_HMAC_SECRET`                                             | api, ai-service, temporal-worker, provider-worker, voice-agent | ≥ 32 random bytes                                |
-   | `shared/LOG_PSEUDONYMIZATION_KEY`                                                 | backend services                                               | ≥ 32 random bytes                                |
-   | `shared/SENTRY_DSN`                                                               | all services                                                   |                                                  |
-   | `shared/TEMPORAL_ADDRESS`, `shared/TEMPORAL_NAMESPACE`, `shared/TEMPORAL_API_KEY` | api, temporal-worker, provider-worker                          | Temporal Cloud                                   |
-   | `shared/LIVEKIT_API_KEY`, `shared/LIVEKIT_API_SECRET`                             | api, voice-agent                                               | LiveKit Cloud                                    |
-   | `ai-service/OPENROUTER_API_KEY`                                                   | **ai-service only**                                            | Never in clients or other services               |
-   | `ai-service/LANGFUSE_PUBLIC_KEY`, `ai-service/LANGFUSE_SECRET_KEY`                | ai-service                                                     |                                                  |
-   | `provider-worker/PROVIDER_WEBHOOK_SECRETS`                                        | provider-worker                                                | JSON `{ "<provider>": "<signing secret>" }`      |
-   | `<service>/DATABASE_URL`                                                          | that service only                                              | Per-service Postgres role, `sslmode=verify-full` |
+   | Secret                                                                            | Consumers                                                | Notes                                            |
+   | --------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------ |
+   | `shared/INTERNAL_SERVICE_HMAC_SECRET`                                             | legacy — all services during the ADR-0038 migration only | ≥ 32 random bytes; delete after migration step 5 |
+   | `api/INTERNAL_HMAC_SECRET_API`                                                    | api (signer), ai-service (verifier)                      | ≥ 32 random bytes, distinct per caller           |
+   | `temporal-worker/INTERNAL_HMAC_SECRET_TEMPORAL_WORKER`                            | temporal-worker (signer), api (verifier)                 | ≥ 32 random bytes, distinct per caller           |
+   | `web/INTERNAL_HMAC_SECRET_WEB`, `admin/INTERNAL_HMAC_SECRET_ADMIN`                | that BFF (signer), api (verifier, client IP only)        | ≥ 32 random bytes, distinct per caller           |
+   | `shared/LOG_PSEUDONYMIZATION_KEY`                                                 | backend services                                         | ≥ 32 random bytes                                |
+   | `shared/SENTRY_DSN`                                                               | all services                                             |                                                  |
+   | `shared/TEMPORAL_ADDRESS`, `shared/TEMPORAL_NAMESPACE`, `shared/TEMPORAL_API_KEY` | api, temporal-worker, provider-worker                    | Temporal Cloud                                   |
+   | `shared/LIVEKIT_API_KEY`, `shared/LIVEKIT_API_SECRET`                             | api, voice-agent                                         | LiveKit Cloud                                    |
+   | `ai-service/OPENROUTER_API_KEY`                                                   | **ai-service only**                                      | Never in clients or other services               |
+   | `ai-service/LANGFUSE_PUBLIC_KEY`, `ai-service/LANGFUSE_SECRET_KEY`                | ai-service                                               |                                                  |
+   | `provider-worker/PROVIDER_WEBHOOK_SECRETS`                                        | provider-worker                                          | JSON `{ "<provider>": "<signing secret>" }`      |
+   | `<service>/DATABASE_URL`                                                          | that service only                                        | Per-service Postgres role, `sslmode=verify-full` |
 
    `karen/<env>/cache/REDIS_AUTH_TOKEN` is generated by Terraform. Don't set it by hand.
 

@@ -126,6 +126,11 @@ def create_app(
     telemetry = setup_telemetry(app, settings)
     if not settings.signature_required:
         _logger.warning("internal signature verification DISABLED (no secret, APP_ENV=%s)", settings.app_env)
+    if settings.is_deployed and settings.internal_hmac_allow_legacy_shared:
+        _logger.warning(
+            "INTERNAL_HMAC_ALLOW_LEGACY_SHARED=true: the legacy shared internal secret is still "
+            "accepted; finish the per-caller migration (ADR-0038)"
+        )
     _logger.info(
         "ai_service_configured",
         extra=log_fields(

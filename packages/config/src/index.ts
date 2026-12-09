@@ -90,9 +90,25 @@ export const observabilityEnv = {
   LOG_PSEUDONYMIZATION_KEY: optionalString,
 };
 
+/**
+ * Internal service-to-service signing (ADR-0007, per-caller keys ADR-0038). Each caller signs
+ * with its own `INTERNAL_HMAC_SECRET_<CALLER>`; verifiers hold the callers they accept (plus
+ * `_PREVIOUS` during a rotation). Requirements per service and the legacy-fallback rules live in
+ * `@karen/domain` (internalAuthConfigIssues / verificationKeys).
+ */
 export const internalAuthEnv = {
-  /** Shared HMAC secret for signed internal service-to-service requests. */
+  /** LEGACY shared secret: local/test fallback, or deployed only with the flag below. */
   INTERNAL_SERVICE_HMAC_SECRET: optionalString,
+  /** Migration window only: also accept/sign with the legacy shared secret when deployed. */
+  INTERNAL_HMAC_ALLOW_LEGACY_SHARED: booleanFlag(false),
+  INTERNAL_HMAC_SECRET_API: optionalString,
+  INTERNAL_HMAC_SECRET_API_PREVIOUS: optionalString,
+  INTERNAL_HMAC_SECRET_TEMPORAL_WORKER: optionalString,
+  INTERNAL_HMAC_SECRET_TEMPORAL_WORKER_PREVIOUS: optionalString,
+  INTERNAL_HMAC_SECRET_WEB: optionalString,
+  INTERNAL_HMAC_SECRET_WEB_PREVIOUS: optionalString,
+  INTERNAL_HMAC_SECRET_ADMIN: optionalString,
+  INTERNAL_HMAC_SECRET_ADMIN_PREVIOUS: optionalString,
 };
 
 export class ConfigError extends Error {

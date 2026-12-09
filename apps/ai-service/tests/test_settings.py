@@ -78,7 +78,7 @@ def test_direct_provider_fallback_is_refused(make_settings: SettingsFactory) -> 
 
 @pytest.mark.parametrize("app_env", ["dev", "staging", "production"])
 def test_hmac_secret_required_outside_local(make_settings: SettingsFactory, app_env: str) -> None:
-    with pytest.raises(ValidationError, match="INTERNAL_SERVICE_HMAC_SECRET is required"):
+    with pytest.raises(ValidationError, match="INTERNAL_HMAC_SECRET_API is required"):
         make_settings(app_env=app_env)
 
 
@@ -88,13 +88,13 @@ def test_short_hmac_secret_fails(make_settings: SettingsFactory) -> None:
 
 
 def test_secret_in_local_enables_signatures(make_settings: SettingsFactory) -> None:
-    assert make_settings(internal_service_hmac_secret=TEST_HMAC_SECRET).signature_required
+    assert make_settings(internal_hmac_secret_api=TEST_HMAC_SECRET).signature_required
 
 
 def test_production_refuses_mock_gateway(make_settings: SettingsFactory) -> None:
     with pytest.raises(ValidationError, match="mock is not allowed"):
         make_settings(
-            app_env="production", internal_service_hmac_secret=TEST_HMAC_SECRET, redis_url=UNUSED_REDIS_URL
+            app_env="production", internal_hmac_secret_api=TEST_HMAC_SECRET, redis_url=UNUSED_REDIS_URL
         )
 
 
@@ -187,7 +187,7 @@ def test_production_live_refuses_provider_data_collection(
             make_settings,
             registry,
             app_env="production",
-            internal_service_hmac_secret=TEST_HMAC_SECRET,
+            internal_hmac_secret_api=TEST_HMAC_SECRET,
             redis_url=UNUSED_REDIS_URL,
             openrouter_data_collection="allow",
         )
@@ -287,9 +287,7 @@ def test_missing_observability_never_fails(make_settings: SettingsFactory) -> No
 
 
 def test_secrets_are_not_rendered(make_settings: SettingsFactory) -> None:
-    settings = make_settings(
-        internal_service_hmac_secret=TEST_HMAC_SECRET, openrouter_api_key=TEST_GATEWAY_KEY
-    )
+    settings = make_settings(internal_hmac_secret_api=TEST_HMAC_SECRET, openrouter_api_key=TEST_GATEWAY_KEY)
     assert TEST_HMAC_SECRET not in repr(settings)
     assert TEST_GATEWAY_KEY not in repr(settings)
     assert TEST_GATEWAY_KEY not in settings.model_dump_json()
@@ -300,7 +298,7 @@ def test_deployed_envs_refuse_per_process_budget(make_settings: SettingsFactory,
     with pytest.raises(ValidationError, match="KAREN_AI_BUDGET_STORE=memory is not allowed"):
         make_settings(
             app_env=app_env,
-            internal_service_hmac_secret=TEST_HMAC_SECRET,
+            internal_hmac_secret_api=TEST_HMAC_SECRET,
             redis_url=UNUSED_REDIS_URL,
             karen_ai_budget_store="memory",
         )
@@ -308,13 +306,13 @@ def test_deployed_envs_refuse_per_process_budget(make_settings: SettingsFactory,
 
 def test_deployed_envs_require_redis_location(make_settings: SettingsFactory) -> None:
     with pytest.raises(ValidationError, match="REDIS_URL or REDIS_HOST is required"):
-        make_settings(app_env="dev", internal_service_hmac_secret=TEST_HMAC_SECRET)
+        make_settings(app_env="dev", internal_hmac_secret_api=TEST_HMAC_SECRET)
 
 
 def test_redis_url_composed_from_ecs_parts(make_settings: SettingsFactory) -> None:
     settings = make_settings(
         app_env="dev",
-        internal_service_hmac_secret=TEST_HMAC_SECRET,
+        internal_hmac_secret_api=TEST_HMAC_SECRET,
         redis_host="cache.internal",
         redis_tls=True,
         redis_auth_token="test-only/token",
@@ -339,3 +337,39 @@ def test_previous_hmac_secret_needs_current_and_length(make_settings: SettingsFa
         make_settings(
             internal_service_hmac_secret=TEST_HMAC_SECRET, internal_service_hmac_secret_previous="short"
         )
+
+
+def test_deployed_legacy_shared_key_needs_explicit_flag(make_settings: SettingsFactory) -> None:
+    legacy = "test-only-legacy-shared-secret-0123456789abcdef"
+    with pytest.raises(ValidationError, match="INTERNAL_HMAC_SECRET_API is required"):
+        make_settings(app_env="dev", internal_service_hmac_secret=legacy, redis_url=UNUSED_REDIS_URL)
+    settings = make_settings(
+        app_env="dev",
+        internal_service_hmac_secret=legacy,
+        internal_hmac_allow_legacy_shared=True,
+        redis_url=UNUSED_REDIS_URL,
+    )
+    assert settings.internal_hmac_keys_for("karen-api") == (legacy,)
+
+
+def test_api_key_rules(make_settings: SettingsFactory) -> None:
+    with pytest.raises(ValidationError, match="INTERNAL_HMAC_SECRET_API_PREVIOUS requires"):
+        make_settings(internal_hmac_secret_api_previous="x" * 40)
+    with pytest.raises(ValidationError, match="INTERNAL_HMAC_SECRET_API must be at least 32"):
+        make_settings(internal_hmac_secret_api="short")
+    with pytest.raises(ValidationError, match="must differ"):
+        make_settings(
+            internal_hmac_secret_api=TEST_HMAC_SECRET, internal_service_hmac_secret=TEST_HMAC_SECRET
+        )
+
+
+@pytest.mark.parametrize("raw", ["yes", "on", "t", "TRUE", "True", "y", ""])
+def test_legacy_flag_rejects_loose_spellings(make_settings: SettingsFactory, raw: str) -> None:
+    """T-09 / P2-2: parsed exactly like the TypeScript services (true|false|1|0), fail closed."""
+    with pytest.raises(ValidationError, match="INTERNAL_HMAC_ALLOW_LEGACY_SHARED must be"):
+        make_settings(internal_hmac_allow_legacy_shared=raw)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("true", True), ("1", True), ("false", False), ("0", False)])
+def test_legacy_flag_accepts_ts_spellings(make_settings: SettingsFactory, raw: str, expected: bool) -> None:
+    assert make_settings(internal_hmac_allow_legacy_shared=raw).internal_hmac_allow_legacy_shared is expected

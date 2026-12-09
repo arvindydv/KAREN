@@ -11,7 +11,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
-import type { ApiEnv } from './config/env.js';
+import { type ApiEnv, internalAuthBootWarnings } from './config/env.js';
 
 export function buildOpenApiDocument(app: NestFastifyApplication) {
   const config = new DocumentBuilder()
@@ -47,7 +47,11 @@ export async function createApp(
     abortOnError: false,
     ...(options.logger === false ? { logger: false as const } : {}),
   });
-  if (options.logger !== false) app.useLogger(app.get(Logger));
+  if (options.logger !== false) {
+    const logger = app.get(Logger);
+    app.useLogger(logger);
+    for (const warning of internalAuthBootWarnings(env)) logger.warn(warning, 'InternalAuth');
+  }
 
   const fastify = app.getHttpAdapter().getInstance();
   fastify.addHook('onRequest', (request, reply, done) => {

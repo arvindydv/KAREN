@@ -1,3 +1,4 @@
+import { INTERNAL_CALLERS } from '@karen/domain';
 import {
   Controller,
   HttpCode,
@@ -9,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { Public } from '../auth/decorators.js';
-import { InternalAuthGuard } from '../common/internal-auth.guard.js';
+import { InternalAuthGuard, InternalCallers } from '../common/internal-auth.guard.js';
 import { MemoryExtractionService, type StepResult } from './memory-extraction.service.js';
 
 const uuid = () => new ParseUUIDPipe({ version: '4' });
@@ -22,6 +23,7 @@ const uuid = () => new ParseUUIDPipe({ version: '4' });
 @ApiExcludeController()
 @Public()
 @UseGuards(InternalAuthGuard)
+@InternalCallers(INTERNAL_CALLERS.temporalWorker)
 @Controller({ path: 'internal/v1/memory/extraction-jobs', version: VERSION_NEUTRAL })
 export class InternalMemoryController {
   constructor(private readonly extraction: MemoryExtractionService) {}

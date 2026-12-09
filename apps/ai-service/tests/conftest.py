@@ -106,10 +106,12 @@ def completion_body(**overrides: Any) -> dict[str, Any]:
     return body
 
 
-def signed_headers(method: str, path: str, body: bytes, *, secret: str = TEST_HMAC_SECRET) -> dict[str, str]:
+def signed_headers(
+    method: str, path: str, body: bytes, *, secret: str = TEST_HMAC_SECRET, caller: str = "karen-api"
+) -> dict[str, str]:
     return {
         "x-karen-signature": sign_request(secret, method, path, body, int(time.time())),
-        "x-karen-caller": "api",
+        "x-karen-caller": caller,
         "content-type": "application/json",
     }
 

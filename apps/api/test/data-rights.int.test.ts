@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { INTERNAL_SIGNATURE_HEADER } from '@karen/ai-model-contracts';
+import { INTERNAL_CALLER_HEADER, INTERNAL_SIGNATURE_HEADER } from '@karen/ai-model-contracts';
 import { INTERNAL_DATA_RIGHTS_PATHS } from '@karen/domain';
 import { internalRequestSigningString, signTimestamped } from '@karen/domain/node';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -18,7 +18,7 @@ import { PW, harness, startApp } from './support.js';
  * dispatch here; the test plays the Temporal worker by calling the signed internal endpoints.
  * The workflows themselves are tested in apps/temporal-worker with Temporal's test server.
  */
-const SECRET = testEnv().INTERNAL_SERVICE_HMAC_SECRET as string;
+const SECRET = testEnv().INTERNAL_HMAC_SECRET_TEMPORAL_WORKER as string;
 
 describe('data rights (integration)', () => {
   let app: NestFastifyApplication;
@@ -38,6 +38,7 @@ describe('data rights (integration)', () => {
     h
       .http()
       .post(path)
+      .set(INTERNAL_CALLER_HEADER, 'karen-temporal-worker')
       .set(
         INTERNAL_SIGNATURE_HEADER,
         signTimestamped(secret, internalRequestSigningString('POST', path, ''), t),
@@ -63,8 +64,22 @@ describe('data rights (integration)', () => {
         internalRequestSigningString('POST', path, ''),
         Math.floor(Date.now() / 1000),
       );
-      await h.http().post(path).set(INTERNAL_SIGNATURE_HEADER, header).expect(404); // valid; unknown id
-      await h.http().post(path).set(INTERNAL_SIGNATURE_HEADER, header).expect(401); // replay
+      await h
+        .http()
+        .post(path)
+        .set(INTERNAL_CALLER_HEADER, 'karen-temporal-worker')
+        .set(INTERNAL_SIGNATURE_HEADER, header)
+        .expect(404); // valid; unknown id
+      await h
+        .http()
+        .post(path)
+        .set(INTERNAL_CALLER_HEADER, 'karen-temporal-worker')
+        .set(INTERNAL_SIGNATURE_HEADER, header)
+        .expect(401); // replay
+      // ADR-0038: a web-BFF key cannot call worker-only steps, whichever caller it claims.
+      const webSecret = testEnv().INTERNAL_HMAC_SECRET_WEB as string;
+      await internal(path, webSecret).expect(401);
+      await internal(path, webSecret).set(INTERNAL_CALLER_HEADER, 'karen-web').expect(401);
       // A user session is not an internal credential.
       const s = await h.signIn(await h.activeAccount('internal-user'));
       await h.http().post(path).set('authorization', s.auth).expect(401);

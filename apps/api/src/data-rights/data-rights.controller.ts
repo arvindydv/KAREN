@@ -1,3 +1,4 @@
+import { INTERNAL_CALLERS } from '@karen/domain';
 import {
   type DataRightsList,
   type DataRightsRequest,
@@ -21,7 +22,7 @@ import type { FastifyReply } from 'fastify';
 import type { z } from 'zod';
 import { AllowDeletionPending, CurrentPrincipal, Public } from '../auth/decorators.js';
 import type { AuthenticatedPrincipal } from '../auth/principal.js';
-import { InternalAuthGuard } from '../common/internal-auth.guard.js';
+import { InternalAuthGuard, InternalCallers } from '../common/internal-auth.guard.js';
 import { SensitiveRateLimit } from '../common/rate-limit.js';
 import { ApiStandardErrors, ApiZodBody, ApiZodResponse, ZodBody } from '../common/zod.js';
 import { DataRightsService } from './data-rights.service.js';
@@ -109,6 +110,7 @@ export class DataRightsController {
 @ApiExcludeController()
 @Public()
 @UseGuards(InternalAuthGuard)
+@InternalCallers(INTERNAL_CALLERS.temporalWorker)
 @Controller({ path: 'internal/v1/data-rights', version: VERSION_NEUTRAL })
 export class InternalDataRightsController {
   constructor(private readonly rights: DataRightsService) {}

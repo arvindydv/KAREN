@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { INTERNAL_SIGNATURE_HEADER } from '@karen/ai-model-contracts';
+import { INTERNAL_CALLER_HEADER, INTERNAL_SIGNATURE_HEADER } from '@karen/ai-model-contracts';
 import { INTERNAL_MEMORY_PATHS, MEMORY_WORKFLOWS, memoryExtractionWorkflowId } from '@karen/domain';
 import { memoryValueKeyMaterial, tokenizeForSearch } from '@karen/domain/memory';
 import { internalRequestSigningString, signTimestamped } from '@karen/domain/node';
@@ -25,7 +25,7 @@ import { harness, startApp } from './support.js';
  * T-WF-04, T-EXT on the mock pipeline). The test plays the Temporal worker by calling the signed
  * internal run/abandon endpoints (workflow orchestration itself is tested in apps/temporal-worker).
  */
-const SECRET = testEnv().INTERNAL_SERVICE_HMAC_SECRET as string;
+const SECRET = testEnv().INTERNAL_HMAC_SECRET_TEMPORAL_WORKER as string;
 
 describe('memory extraction pipeline (M5b, integration)', () => {
   let app: NestFastifyApplication;
@@ -66,6 +66,7 @@ describe('memory extraction pipeline (M5b, integration)', () => {
     h
       .http()
       .post(path)
+      .set(INTERNAL_CALLER_HEADER, 'karen-temporal-worker')
       .set(
         INTERNAL_SIGNATURE_HEADER,
         signTimestamped(SECRET, internalRequestSigningString('POST', path, ''), t),
@@ -186,8 +187,18 @@ describe('memory extraction pipeline (M5b, integration)', () => {
       internalRequestSigningString('POST', path, ''),
       Math.floor(Date.now() / 1000),
     );
-    await h.http().post(path).set(INTERNAL_SIGNATURE_HEADER, header).expect(404);
-    await h.http().post(path).set(INTERNAL_SIGNATURE_HEADER, header).expect(401);
+    await h
+      .http()
+      .post(path)
+      .set(INTERNAL_CALLER_HEADER, 'karen-temporal-worker')
+      .set(INTERNAL_SIGNATURE_HEADER, header)
+      .expect(404);
+    await h
+      .http()
+      .post(path)
+      .set(INTERNAL_CALLER_HEADER, 'karen-temporal-worker')
+      .set(INTERNAL_SIGNATURE_HEADER, header)
+      .expect(401);
     await h.http().post(path).expect(401);
   });
 

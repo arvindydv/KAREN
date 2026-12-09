@@ -14,7 +14,7 @@ const local = getServerEnv({ APP_ENV: 'local' });
 const prod = getServerEnv({
   APP_ENV: 'production',
   WEB_PUBLIC_ORIGIN: 'https://app.karen.test',
-  INTERNAL_SERVICE_HMAC_SECRET: 'test-only-internal-hmac-secret-0123456789',
+  INTERNAL_HMAC_SECRET_WEB: 'test-only-internal-hmac-secret-0123456789',
 });
 
 describe('cookie mode', () => {
@@ -35,7 +35,7 @@ describe('cookie mode', () => {
           'http://localhost:3000/x',
           getServerEnv({
             APP_ENV,
-            INTERNAL_SERVICE_HMAC_SECRET: 'test-only-internal-hmac-secret-0123456789',
+            INTERNAL_HMAC_SECRET_WEB: 'test-only-internal-hmac-secret-0123456789',
           }),
         ),
       ).toBe('secure');

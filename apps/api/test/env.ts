@@ -29,6 +29,11 @@ export const testEnv = (overrides: Record<string, string> = {}): ApiEnv =>
       'postgresql://karen_staff_local:karen_staff_local_only@localhost:5442/karen_test',
     STAFF_WEBAUTHN_RP_ID: 'localhost',
     STAFF_WEBAUTHN_ORIGINS: 'http://localhost:3001',
-    INTERNAL_SERVICE_HMAC_SECRET: 'test-only-internal-hmac-secret-0123456789',
+    // Per-caller internal keys (ADR-0038). Tests play the worker/BFFs with these; the legacy
+    // shared secret is deliberately unset so a test cannot pass by accident through it.
+    INTERNAL_HMAC_SECRET_TEMPORAL_WORKER: 'test-only-internal-hmac-worker-0123456789',
+    INTERNAL_HMAC_SECRET_WEB: 'test-only-internal-hmac-web-bff-0123456789',
+    INTERNAL_HMAC_SECRET_ADMIN: 'test-only-internal-hmac-admin-bff-0123456789',
+    INTERNAL_HMAC_SECRET_API: 'test-only-internal-hmac-api-0123456789abc',
     ...overrides,
   });

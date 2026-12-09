@@ -74,9 +74,7 @@ def test_verification_failures(header: str | None, body: bytes, now_offset: int,
 @pytest.fixture
 def secured_app(make_settings: SettingsFactory) -> FastAPI:
     return deployed_app(
-        make_settings(
-            app_env="dev", internal_service_hmac_secret=TEST_HMAC_SECRET, redis_url=UNUSED_REDIS_URL
-        )
+        make_settings(app_env="dev", internal_hmac_secret_api=TEST_HMAC_SECRET, redis_url=UNUSED_REDIS_URL)
     )
 
 
@@ -115,7 +113,7 @@ async def test_wrong_path_or_query_is_401(secured_app: FastAPI, client_for: Clie
 async def test_stale_signature_is_401(secured_app: FastAPI, client_for: ClientFor) -> None:
     body = json.dumps(completion_body()).encode()
     stale = sign_request(TEST_HMAC_SECRET, "POST", PATH, body, int(time.time()) - 301)
-    headers = {"x-karen-signature": stale, "x-karen-caller": "api", "content-type": "application/json"}
+    headers = {"x-karen-signature": stale, "x-karen-caller": "karen-api", "content-type": "application/json"}
     await _assert_unauthorized(await client_for(secured_app).post(PATH, content=body, headers=headers))
 
 
@@ -155,8 +153,8 @@ async def test_previous_secret_is_accepted_during_rotation(
     app = deployed_app(
         make_settings(
             app_env="dev",
-            internal_service_hmac_secret=TEST_HMAC_SECRET,
-            internal_service_hmac_secret_previous=old,
+            internal_hmac_secret_api=TEST_HMAC_SECRET,
+            internal_hmac_secret_api_previous=old,
             redis_url=UNUSED_REDIS_URL,
         )
     )
@@ -185,3 +183,71 @@ def test_rotation_accepts_either_key_offline() -> None:
         now=vector["timestamp"],
     )
     assert vector["header"].endswith(signature)
+
+
+# ---------------------------------------------------------------- per-caller keys (ADR-0038)
+
+LEGACY_SECRET = "test-only-legacy-shared-secret-0123456789abcdef"
+
+
+async def test_unknown_or_other_callers_are_401_even_with_a_valid_key(
+    secured_app: FastAPI, client_for: ClientFor
+) -> None:
+    client = client_for(secured_app)
+    for caller in ("voice-agent", "karen-temporal-worker", "karen-web", "api"):
+        body = json.dumps(completion_body(request_id=f"req_caller_{caller}")).encode()
+        headers = signed_headers("POST", PATH, body, caller=caller)
+        await _assert_unauthorized(await client.post(PATH, content=body, headers=headers))
+
+
+async def test_legacy_key_is_refused_when_deployed_without_flag(
+    make_settings: SettingsFactory, client_for: ClientFor
+) -> None:
+    app = deployed_app(
+        make_settings(
+            app_env="dev",
+            internal_hmac_secret_api=TEST_HMAC_SECRET,
+            internal_service_hmac_secret=LEGACY_SECRET,
+            redis_url=UNUSED_REDIS_URL,
+        )
+    )
+    body = json.dumps(completion_body()).encode()
+    headers = signed_headers("POST", PATH, body, secret=LEGACY_SECRET)
+    await _assert_unauthorized(await client_for(app).post(PATH, content=body, headers=headers))
+
+
+async def test_legacy_key_is_accepted_during_migration_flag(
+    make_settings: SettingsFactory, client_for: ClientFor
+) -> None:
+    app = deployed_app(
+        make_settings(
+            app_env="dev",
+            internal_hmac_secret_api=TEST_HMAC_SECRET,
+            internal_service_hmac_secret=LEGACY_SECRET,
+            internal_hmac_allow_legacy_shared=True,
+            redis_url=UNUSED_REDIS_URL,
+        )
+    )
+    client = client_for(app)
+    for key in (TEST_HMAC_SECRET, LEGACY_SECRET):
+        body = json.dumps(completion_body(request_id=f"req_migration_{key[:14]}")).encode()
+        headers = signed_headers("POST", PATH, body, secret=key)
+        response = await client.post(PATH, content=body, headers=headers)
+        assert response.status_code == 200
+    # The flag never opens the door to callers outside the allow-list.
+    body = json.dumps(completion_body(request_id="req_migration_worker")).encode()
+    headers = signed_headers("POST", PATH, body, secret=LEGACY_SECRET, caller="karen-temporal-worker")
+    await _assert_unauthorized(await client.post(PATH, content=body, headers=headers))
+
+
+def test_key_selection_rules(make_settings: SettingsFactory) -> None:
+    local_legacy_only = make_settings(internal_service_hmac_secret=LEGACY_SECRET)
+    assert local_legacy_only.signature_required
+    assert local_legacy_only.internal_hmac_keys_for("karen-api") == (LEGACY_SECRET,)
+    local_both = make_settings(
+        internal_service_hmac_secret=LEGACY_SECRET, internal_hmac_secret_api=TEST_HMAC_SECRET
+    )
+    # local/test: legacy is only a fallback for a caller WITHOUT its own key
+    assert local_both.internal_hmac_keys_for("karen-api") == (TEST_HMAC_SECRET,)
+    assert local_both.internal_hmac_keys_for("voice-agent") == ()
+    assert local_both.internal_hmac_keys_for("karen-web") == ()

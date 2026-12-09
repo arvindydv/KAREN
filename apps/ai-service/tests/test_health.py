@@ -30,9 +30,7 @@ async def test_health_is_unauthenticated_even_when_signatures_required(
     make_settings: SettingsFactory, client_for: ClientFor
 ) -> None:
     app = deployed_app(
-        make_settings(
-            app_env="dev", internal_service_hmac_secret=TEST_HMAC_SECRET, redis_url=UNUSED_REDIS_URL
-        )
+        make_settings(app_env="dev", internal_hmac_secret_api=TEST_HMAC_SECRET, redis_url=UNUSED_REDIS_URL)
     )
     client = client_for(app)
     assert (await client.get("/health/live")).status_code == 200

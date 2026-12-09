@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { INTERNAL_SIGNATURE_HEADER } from '@karen/ai-model-contracts';
+import { INTERNAL_CALLER_HEADER, INTERNAL_SIGNATURE_HEADER } from '@karen/ai-model-contracts';
 import { INTERNAL_DATA_RIGHTS_PATHS } from '@karen/domain';
 import { memoryValueKeyMaterial, tokenizeForSearch } from '@karen/domain/memory';
 import { internalRequestSigningString, signTimestamped } from '@karen/domain/node';
@@ -17,7 +17,7 @@ import { PW, harness, startApp } from './support.js';
  * matrix. No AI call is made by any route under test.
  */
 const OLD_NOTICE = 'test-draft-0';
-const SECRET = testEnv().INTERNAL_SERVICE_HMAC_SECRET as string;
+const SECRET = testEnv().INTERNAL_HMAC_SECRET_TEMPORAL_WORKER as string;
 
 describe('memory API (M3, integration)', () => {
   let app: NestFastifyApplication;
@@ -956,6 +956,7 @@ describe('memory API (M3, integration)', () => {
     await h
       .http()
       .post(path)
+      .set(INTERNAL_CALLER_HEADER, 'karen-temporal-worker')
       .set(
         INTERNAL_SIGNATURE_HEADER,
         signTimestamped(

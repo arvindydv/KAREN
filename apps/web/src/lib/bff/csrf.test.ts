@@ -6,7 +6,7 @@ import { checkStateChangingRequest, timingSafeEqualString } from './csrf';
 const prod = getServerEnv({
   APP_ENV: 'production',
   WEB_PUBLIC_ORIGIN: 'https://app.karen.test',
-  INTERNAL_SERVICE_HMAC_SECRET: 'test-only-internal-hmac-secret-0123456789',
+  INTERNAL_HMAC_SECRET_WEB: 'test-only-internal-hmac-secret-0123456789',
 });
 const local = getServerEnv({ APP_ENV: 'local' });
 
@@ -73,7 +73,7 @@ describe('state-changing request checks', () => {
         req(good),
         getServerEnv({
           APP_ENV: 'staging',
-          INTERNAL_SERVICE_HMAC_SECRET: 'test-only-internal-hmac-secret-0123456789',
+          INTERNAL_HMAC_SECRET_WEB: 'test-only-internal-hmac-secret-0123456789',
         }),
       ),
     ).toBe('APP_ORIGIN_UNCONFIGURED');

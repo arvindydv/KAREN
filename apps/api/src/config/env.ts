@@ -13,6 +13,14 @@ import {
   temporalEnv,
   resolveRedisUrl,
 } from '@karen/config';
+import {
+  INTERNAL_CALLER_SECRET_ENV,
+  INTERNAL_CALLERS,
+  internalAuthConfigFrom,
+  internalAuthConfigIssues,
+  internalAuthWarnings,
+  verificationKeys,
+} from '@karen/domain';
 import { z } from 'zod';
 import { parseSigningKeyIds } from '../security/access-token-keys.js';
 import { parsePepperKeys } from '../security/password/password-hasher.js';
@@ -207,6 +215,23 @@ export const apiEnvShape = {
 
 export type ApiEnv = ReturnType<typeof loadApiEnv>;
 
+/** Internal-auth boot warnings (ADR-0038); never contain secret values. */
+export function internalAuthBootWarnings(env: ApiEnv): string[] {
+  const config = internalAuthConfigFrom(env);
+  const warnings = internalAuthWarnings(config);
+  if (isDeployedEnv(env.APP_ENV)) {
+    for (const bff of [INTERNAL_CALLERS.web, INTERNAL_CALLERS.admin]) {
+      if (verificationKeys(config, bff).length === 0) {
+        warnings.push(
+          `${INTERNAL_CALLER_SECRET_ENV[bff]} is not set: client IPs forwarded by ${bff} are ignored ` +
+            '(its users share the BFF rate-limit bucket)',
+        );
+      }
+    }
+  }
+  return warnings;
+}
+
 export function loadApiEnv(source: Record<string, string | undefined> = process.env) {
   const env = loadEnv(apiEnvShape, {
     source,
@@ -244,10 +269,16 @@ export function loadApiEnv(source: Record<string, string | undefined> = process.
         isDeployedEnv(env.APP_ENV) && env.API_CORS_ALLOWED_ORIGINS.some((o) => o === '*')
           ? 'API_CORS_ALLOWED_ORIGINS may not contain "*" in deployed environments'
           : undefined,
-      (env) =>
-        isDeployedEnv(env.APP_ENV) && (env.INTERNAL_SERVICE_HMAC_SECRET?.length ?? 0) < 32
-          ? 'INTERNAL_SERVICE_HMAC_SECRET: required (>= 32 chars) when deployed'
-          : undefined,
+      // ADR-0038: the API signs to ai-service as karen-api and verifies the Temporal worker.
+      // Web/admin keys (forwarded client IP) are optional here: without one, that BFF's users
+      // share the BFF's rate-limit bucket (boot warning), which is availability, not authz.
+      (env) => {
+        const issues = internalAuthConfigIssues(internalAuthConfigFrom(env), [
+          INTERNAL_CALLERS.api,
+          INTERNAL_CALLERS.temporalWorker,
+        ]);
+        return issues.length > 0 ? issues.join('; ') : undefined;
+      },
       requiredWhenDeployed('LOG_PSEUDONYMIZATION_KEY'),
       // A database-only compromise must not yield offline-crackable password hashes.
       requiredWhenDeployed('PASSWORD_PEPPERS'),

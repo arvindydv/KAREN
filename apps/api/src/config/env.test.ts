@@ -19,7 +19,8 @@ const deployed = {
   AUTH_MODE: 'first-party',
   ACCESS_TOKEN_SIGNING_KEYS: JSON.stringify([fakeJwk('k1'), fakeJwk('k0')]),
   ACCESS_TOKEN_CURRENT_KID: 'k1',
-  INTERNAL_SERVICE_HMAC_SECRET: 'x'.repeat(40),
+  INTERNAL_HMAC_SECRET_API: 'a'.repeat(40),
+  INTERNAL_HMAC_SECRET_TEMPORAL_WORKER: 'w'.repeat(40),
   LOG_PSEUDONYMIZATION_KEY: 'k'.repeat(40),
   PASSWORD_PEPPERS: `p1:${Buffer.alloc(32, 7).toString('base64url')}`,
   PASSWORD_PEPPER_CURRENT_ID: 'p1',
@@ -91,12 +92,45 @@ describe('API environment validation', () => {
     ).toThrow(/WEB_SESSION_IDLE_HOURS/);
   });
 
-  it('requires internal HMAC and pseudonymisation secrets when deployed', () => {
-    const { INTERNAL_SERVICE_HMAC_SECRET: _h, ...noHmac } = deployed;
-    expect(() => loadApiEnv({ ...base, ...noHmac, APP_ENV: 'staging' })).toThrow(
-      /INTERNAL_SERVICE_HMAC_SECRET/,
+  it('requires per-caller internal HMAC secrets when deployed (ADR-0038)', () => {
+    const { INTERNAL_HMAC_SECRET_TEMPORAL_WORKER: _w, ...noWorker } = deployed;
+    expect(() => loadApiEnv({ ...base, ...noWorker, APP_ENV: 'staging' })).toThrow(
+      /INTERNAL_HMAC_SECRET_TEMPORAL_WORKER: required/,
+    );
+    const { INTERNAL_HMAC_SECRET_API: _a, ...noApi } = deployed;
+    expect(() => loadApiEnv({ ...base, ...noApi, APP_ENV: 'staging' })).toThrow(
+      /INTERNAL_HMAC_SECRET_API: required/,
     );
     expect(() => loadApiEnv({ ...base, ...deployed, APP_ENV: 'staging' })).not.toThrow();
+  });
+
+  it('accepts the legacy shared secret when deployed only behind the explicit migration flag', () => {
+    const {
+      INTERNAL_HMAC_SECRET_API: _a,
+      INTERNAL_HMAC_SECRET_TEMPORAL_WORKER: _w,
+      ...legacyOnly
+    } = deployed;
+    const legacy = {
+      ...base,
+      ...legacyOnly,
+      APP_ENV: 'staging',
+      INTERNAL_SERVICE_HMAC_SECRET: 'x'.repeat(40),
+    };
+    expect(() => loadApiEnv(legacy)).toThrow(/INTERNAL_HMAC_SECRET_API: required/);
+    expect(() =>
+      loadApiEnv({ ...legacy, INTERNAL_HMAC_ALLOW_LEGACY_SHARED: 'true' }),
+    ).not.toThrow();
+  });
+
+  it('refuses per-caller secrets that reuse another caller’s value', () => {
+    expect(() =>
+      loadApiEnv({
+        ...base,
+        ...deployed,
+        APP_ENV: 'staging',
+        INTERNAL_HMAC_SECRET_WEB: 'w'.repeat(40),
+      }),
+    ).toThrow(/must differ/);
   });
 
   it('refuses API docs and wildcard CORS in production', () => {

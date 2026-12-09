@@ -16,7 +16,7 @@ const env = loadApiEnv({
   REDIS_URL: 'redis://x',
   AUTH_MODE: 'local-dev',
   AI_SERVICE_URL: 'http://ai.test',
-  INTERNAL_SERVICE_HMAC_SECRET: 'test-only-internal-hmac-secret-0123456789abcdef',
+  INTERNAL_HMAC_SECRET_API: 'test-only-internal-hmac-secret-0123456789abcdef',
 });
 
 describe('internal request signing', () => {
