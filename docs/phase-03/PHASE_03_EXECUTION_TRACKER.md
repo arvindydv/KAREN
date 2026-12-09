@@ -24,13 +24,53 @@
 
 ## Branches
 
-All three branches are based on the #62 tip `cf5f18c`. They are independent of each other: local only, not pushed, no PR yet.
+All three branches were based on the #62 tip `cf5f18c` and independent of each other. They were pushed and merged into `main` on 2026-12-08/09 as #82, #83 and #84 (see "Integration on `main`"). Work still in progress for T-07 and T-10 exists only as uncommitted files in `../karen-rev` and is **not** on `main`.
 
 | Branch                                     | Worktree        | Holds                                                                                                     |
 | ------------------------------------------ | --------------- | --------------------------------------------------------------------------------------------------------- |
 | `phase-03/review-remediation`              | `../karen-rev`  | Review fixes, DB/migration, consent, billing, deletion, export, ledger, observability tasks; this tracker |
 | `phase-03/sensitive-inference-remediation` | `../karen-sens` | mp-2, sealed v2 (FAIL, preserved), confirmation net, v3 harness                                           |
 | `phase-03/internal-hmac-per-caller`        | `../karen-hmac` | Per-caller internal signing keys (ADR-0038)                                                               |
+
+## Integration on `main` (2026-12-08/09, owner-authorised)
+
+Merged in dependency order with merge commits. Every PR had all 16 required checks green on its exact head commit, no unresolved review threads, and no branch-protection bypass.
+
+| PR  | Scope                                                     | Merge commit |
+| --- | --------------------------------------------------------- | ------------ |
+| #54 | NEW-1 / ADR-0037                                          | `0d0323e`    |
+| #55 | M2b maintenance functions                                 | `4ebb3a5`    |
+| #56 | M3 memory API                                             | `4ead607`    |
+| #57 | M4a consent re-check, contract v5                         | `95fe55a`    |
+| #58 | M4b retrieval                                             | `486a477`    |
+| #59 | M5a extraction endpoint                                   | `a8a1063`    |
+| #60 | M5b extraction pipeline                                   | `9a4c51f`    |
+| #61 | M6 mobile memory                                          | `d1fb13d`    |
+| #85 | Security: patched transitive deps + OSV exceptions        | `2022813`    |
+| #62 | M7 evidence report                                        | `37d548a`    |
+| #82 | `phase-03/review-remediation` (13 commits)                | `91843f6`    |
+| #83 | `phase-03/sensitive-inference-remediation` (4 commits)    | `85fb758`    |
+| #84 | `phase-03/internal-hmac-per-caller` (2 commits + 1 merge) | `c1a180c`    |
+
+- **#85** was needed because advisories published after 2026-11-24 failed the required security check on every PR. It pins patched `cross-spawn`, `ws`, `minimatch` 11, `node-forge` and `terser` (all older than the 7-day policy). It also adds three owner-approved, time-boxed (2027-01-31) OSV exceptions for glob/minimatch copies reached only through Jest test tooling.
+- **#84** had one docs-only conflict in `docs/adr/README.md`; both the 0038 and 0039 rows were kept.
+- **#62** failed integration once on `memory-retrieval.int.test.ts` "on: relevant memory sent…" (`last_used_at` null). `last_used_at` is written post-commit (`MemoryTurnService.afterCommit`), so the test can read before it lands. A re-run passed. Follow-up: make the test wait for the post-commit write (not yet done).
+- ADR-0037, ADR-0038 and ADR-0039 remain **Proposed**; the merge authorisation does not record NEW-A / NEW-D / NEW-B acceptance.
+
+**Local validation on `main` `c1a180c` (2026-12-09, local Docker Postgres/Redis/Temporal, mock gateway, no AWS):**
+
+| Command                                                   | Result                                                                                                                                              |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm verify`                                             | PASS (domain 356, api unit 124, mobile 107, temporal-worker 34, provider-worker 16, ai-model-contracts 26, other packages)                          |
+| `pnpm test:integration`                                   | PASS: api superuser model 318 + 2 skipped (nonsuper-only rolling test); nonsuper-owner model 320/320; temporal-worker 2/2; ai-service integration 5 |
+| `pnpm verify:py`                                          | PASS (ai-service 360 + 1 skipped; voice-agent 61)                                                                                                   |
+| `pnpm contracts:check`                                    | PASS                                                                                                                                                |
+| `pnpm infra:validate`                                     | PASS (7/7 per environment)                                                                                                                          |
+| `pnpm evals` (mock gateway)                               | PASS 55, FAIL 0, NOT_EVALUATED 24 (32 cases)                                                                                                        |
+| `pnpm --filter @karen/mobile export:check`/`config:check` | PASS                                                                                                                                                |
+| Hosted CI on `main` `c1a180c`                             | PASS                                                                                                                                                |
+
+Not run: the sealed v3 evaluation (T-14 not done), live AWS checks, any migration outside local Docker, any paid model call.
 
 ## Already closed — not reopened (directive §3)
 
@@ -306,21 +346,22 @@ Each task closes only when all of its criteria hold and the evidence column cite
 
 ## Owner, legal and approval items (not engineering; tracked for impact)
 
-| ID            | Item                                                              | Blocks                                      |
-| ------------- | ----------------------------------------------------------------- | ------------------------------------------- |
-| NEW-A         | Accept ADR-0037                                                   | Merging #54 → the whole stack               |
-| NEW-D         | Accept ADR-0038                                                   | Merging the HMAC branch                     |
-| OD-03         | Confirm (a)+(b), as implemented in T-04                           | Release                                     |
-| NEW-B / NEW-C | Confirm the T-13 architecture; NEW-C stays on                     | Gate 03 (G-5)                               |
-| Q9            | Approve eval rules (lower bound)                                  | T-15 verdict                                |
-| LEG-1…5       | All legal questions (PD §C)                                       | Release                                     |
-| APP-1…6       | Paid calls, flag, launch, Gate 02                                 | Production                                  |
-| AWS           | An approved non-production AWS env (RDS, secrets, S3, CloudWatch) | T-08/T-10/T-11 live parts, RDS verification |
-| D13           | Merge #54 → #62 + three remediation PRs                           | Integration on `main`                       |
+| ID            | Item                                                                    | Blocks                                      |
+| ------------- | ----------------------------------------------------------------------- | ------------------------------------------- |
+| NEW-A         | Accept ADR-0037                                                         | Merging #54 → the whole stack               |
+| NEW-D         | Accept ADR-0038                                                         | Merging the HMAC branch                     |
+| OD-03         | Confirm (a)+(b), as implemented in T-04                                 | Release                                     |
+| NEW-B / NEW-C | Confirm the T-13 architecture; NEW-C stays on                           | Gate 03 (G-5)                               |
+| Q9            | Approve eval rules (lower bound)                                        | T-15 verdict                                |
+| LEG-1…5       | All legal questions (PD §C)                                             | Release                                     |
+| APP-1…6       | Paid calls, flag, launch, Gate 02                                       | Production                                  |
+| AWS           | An approved non-production AWS env (RDS, secrets, S3, CloudWatch)       | T-08/T-10/T-11 live parts, RDS verification |
+| D13           | Merge #54 → #62 + three remediation PRs — **DONE** 2026-12-09 (#82–#85) | —                                           |
 
 ## Change log
 
-| Date       | Change                                                                      |
-| ---------- | --------------------------------------------------------------------------- |
-| 2026-11-24 | Tracker created from FR, SR and PD; scope frozen; 18 tasks, 11 P2 deferrals |
-| 2026-11-24 | T-01, T-02 DONE (`d073996`)                                                 |
+| Date       | Change                                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-24 | Tracker created from FR, SR and PD; scope frozen; 18 tasks, 11 P2 deferrals                                            |
+| 2026-11-24 | T-01, T-02 DONE (`d073996`)                                                                                            |
+| 2026-12-09 | #54–#62, #82–#85 merged into `main`; local validation on `c1a180c` green. No task status changed; Gate 03 not accepted |
