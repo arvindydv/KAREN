@@ -36,9 +36,9 @@
     "@karen/eslint-config": "workspace:*",
     "@karen/typescript-config": "workspace:*",
     "@types/node": "24.19.2",
-    "eslint": "10.14.0",
+    "eslint": "10.16.0",
     "openapi-typescript": "7.13.0",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "typescript": "6.0.3",
     "vitest": "4.1.12"
   }
